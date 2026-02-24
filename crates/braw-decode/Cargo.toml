@@ -1,0 +1,12 @@
+[package]
+name = "braw-decode"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+blackmagic-raw-sys = { path = "../blackmagic-raw-sys" }
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"

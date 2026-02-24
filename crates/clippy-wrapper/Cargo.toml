@@ -1,0 +1,10 @@
+[package]
+name = "clippy-wrapper"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clippy-shim = { git = "https://github.com/romnn/clippy-shim.git", branch = "main" }

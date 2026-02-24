@@ -1,0 +1,66 @@
+# blackmagic-raw-decode (macOS)
+
+This repository contains a Rust workspace that decodes Blackmagic RAW (`.braw`) using the **Blackmagic RAW SDK 5.1**.
+
+## macOS prerequisites
+
+- macOS (arm64 or x86_64)
+- Xcode Command Line Tools
+- Rust toolchain
+
+## SDK setup (required)
+
+1. Download the **Blackmagic RAW 5.1** disk image for macOS from Blackmagic Design.
+2. Place the DMG at the **root of this repository** and name it:
+
+```
+Blackmagic_RAW_5.1.dmg
+```
+
+3. Run the unpack script:
+
+```bash
+bash scripts/unpack_blackmagic_raw_sdk_macos.sh
+```
+
+This installs only the SDK pieces needed by this repo into:
+
+```
+sdk/blackmagic_raw_5_1/macos/Include/
+  BlackmagicRawAPI.h
+  BlackmagicRawAPIDispatch.cpp
+
+sdk/blackmagic_raw_5_1/macos/Libraries/
+  BlackmagicRawAPI.framework/
+```
+
+## Build
+
+```bash
+cargo build
+```
+
+## Run
+
+Show clip info:
+
+```bash
+cargo run -p braw-decode -- --info /path/to/file.braw
+```
+
+Print FFmpeg input args for piping raw frames:
+
+```bash
+cargo run -p braw-decode -- --ff-format /path/to/file.braw
+```
+
+Decode frames to stdout (pipe to FFmpeg yourself):
+
+```bash
+cargo run -p braw-decode -- /path/to/file.braw | ffmpeg $(cargo run -p braw-decode -- --ff-format /path/to/file.braw) -y out.mov
+```
+
+## Notes
+
+- The SDK is not redistributed here. You must download it yourself.
+- This repo currently targets macOS for the SDK integration.

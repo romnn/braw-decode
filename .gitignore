@@ -1,0 +1,13 @@
+.DS_Store
+target/
+
+# Local SDK artifacts
+Blackmagic_RAW_5.1.dmg
+Applications/
+.sdk_work*/
+
+# Proprietary SDK contents (installed by scripts/unpack_blackmagic_raw_sdk_macos.sh)
+sdk/blackmagic_raw_5_1/
+
+# Local outputs
+out.mov
