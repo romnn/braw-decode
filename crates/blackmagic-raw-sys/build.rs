@@ -29,7 +29,9 @@ fn macos_sdk_root() -> Option<String> {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("blackmagic-raw-sys currently supports only macOS. See the workspace README for how to install the Blackmagic RAW SDK 5.1 files under sdk/...");
+    eprintln!(
+        "blackmagic-raw-sys currently supports only macOS. See the workspace README for how to install the Blackmagic RAW SDK 5.1 files under sdk/..."
+    );
     std::process::exit(1);
 }
 

@@ -1,5 +1,5 @@
-use anyhow::{anyhow, Result};
-use braw_decode::{ffmpeg_args, resolution_scale_from_factor, ColorFormat, Decoder};
+use anyhow::{Result, anyhow};
+use braw_decode::{ColorFormat, Decoder, ffmpeg_args, resolution_scale_from_factor};
 use clap::Parser;
 
 #[derive(Parser, Debug)]
@@ -13,6 +13,12 @@ struct Args {
 
     #[arg(short = 'f', long = "ff-format")]
     ff_format: bool,
+
+    #[arg(long = "ff-quicktime")]
+    ff_quicktime: bool,
+
+    #[arg(long = "audio-wav")]
+    audio_wav: bool,
 
     #[arg(short = 'c', long = "color-format", default_value = "rgba")]
     color_format: String,
@@ -29,7 +35,10 @@ struct Args {
     #[arg(short = 's', long = "scale", default_value_t = 1)]
     scale: u32,
 
-    #[arg(long = "sdk", default_value = "sdk/blackmagic_raw_5_1/macos/Libraries/")]
+    #[arg(
+        long = "sdk",
+        default_value = "sdk/blackmagic_raw_5_1/macos/Libraries/"
+    )]
     sdk: String,
 
     #[arg(value_name = "FILE")]
@@ -69,22 +78,35 @@ fn main() -> Result<()> {
         return Err(anyhow!("invalid frame range"));
     }
 
-    if args.info || args.ff_format {
+    if args.audio_wav {
+        let writer: Box<dyn std::io::Write + Send> = Box::new(std::io::stdout());
+        decoder.extract_audio_wav_to_writer(writer)?;
+        return Ok(());
+    }
+
+    if args.info || args.ff_format || args.ff_quicktime {
         let (w, h) = decoder.probe_processed_dimensions(color_format, scale)?;
 
         if args.info {
             println!("Braw Decoder: Alpha");
             println!("File: {}", args.file);
-            println!("Resolution: {w}x{h}");
+            println!("Resolution: {}x{}", w, h);
             println!("Framerate: {}", clip_info.frame_rate);
             println!("Frame Count: {}", clip_info.frame_count);
             println!("Scale: {}", args.scale);
             return Ok(());
         }
 
-        let s = ffmpeg_args(color_format, w, h, clip_info.frame_rate)?;
-        print!("{s}");
-        return Ok(());
+        if args.ff_format {
+            let s = ffmpeg_args(color_format, w, h, clip_info.frame_rate)?;
+            print!("{s}");
+            return Ok(());
+        }
+
+        if args.ff_quicktime {
+            print!("-c:v libx264 -pix_fmt yuv420p -tag:v avc1 -movflags +faststart ");
+            return Ok(());
+        }
     }
 
     let writer: Box<dyn std::io::Write + Send> = Box::new(std::io::stdout());

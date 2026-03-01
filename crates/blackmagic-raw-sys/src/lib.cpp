@@ -173,6 +173,14 @@ HRESULT blackmagic_raw_clip_create_job_trim(IBlackmagicRawClip* clip, const char
     return clip->CreateJobTrim(CStringToString(fileName), frameIndex, frameCount, clipProcessingAttributes, frameProcessingAttributes, job);
 }
 
+HRESULT blackmagic_raw_clip_audio_get_format(IBlackmagicRawClipAudio* audio, BlackmagicRawAudioFormat* out) {
+    return audio->GetAudioFormat(out);
+}
+
+HRESULT blackmagic_raw_clip_audio_get_bit_depth(IBlackmagicRawClipAudio* audio, uint32_t* out) {
+    return audio->GetAudioBitDepth(out);
+}
+
 HRESULT blackmagic_raw_clip_audio_get_channel_count(IBlackmagicRawClipAudio* audio, uint32_t *out) {
     return audio->GetAudioChannelCount(out);
 }
@@ -183,6 +191,10 @@ HRESULT blackmagic_raw_clip_audio_get_sample_rate(IBlackmagicRawClipAudio* audio
 
 HRESULT blackmagic_raw_clip_audio_get_sample_count(IBlackmagicRawClipAudio* audio, uint64_t *out) {
     return audio->GetAudioSampleCount(out);
+}
+
+HRESULT blackmagic_raw_clip_audio_get_samples(IBlackmagicRawClipAudio* audio, int64_t sampleFrameIndex, void* buffer, uint32_t bufferSizeBytes, uint32_t maxSampleCount, uint32_t* samplesRead, uint32_t* bytesRead) {
+    return audio->GetAudioSamples(sampleFrameIndex, buffer, bufferSizeBytes, maxSampleCount, samplesRead, bytesRead);
 }
 
 HRESULT blackmagic_raw_metadata_iterator_next(IBlackmagicRawMetadataIterator* it) {

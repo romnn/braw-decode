@@ -1,5 +1,7 @@
-use anyhow::{anyhow, Result};
-use blackmagic_raw_sys::{Callback, Clip, Codec, Factory, Frame, Job, ProcessedImage, ResolutionScale, ResourceFormat};
+use anyhow::{Result, anyhow};
+use blackmagic_raw_sys::{
+    Callback, Clip, Codec, Factory, Frame, Job, ProcessedImage, ResolutionScale, ResourceFormat,
+};
 use std::ffi::c_void;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -8,6 +10,62 @@ use std::time::Duration;
 
 fn box_err(e: &(dyn std::error::Error + 'static)) -> anyhow::Error {
     anyhow!(e.to_string())
+}
+
+fn write_wav_header(
+    writer: &mut dyn Write,
+    channels: u16,
+    sample_rate: u32,
+    byte_rate: u32,
+    block_align: u16,
+    bits_per_sample: u16,
+    data_size: u32,
+) -> Result<()> {
+    let riff_chunk_size = 36u32
+        .checked_add(data_size)
+        .ok_or_else(|| anyhow!("invalid WAV RIFF chunk size"))?;
+
+    writer
+        .write_all(b"RIFF")
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(&riff_chunk_size.to_le_bytes())
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(b"WAVE")
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(b"fmt ")
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(&16u32.to_le_bytes())
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(&1u16.to_le_bytes())
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(&channels.to_le_bytes())
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(&sample_rate.to_le_bytes())
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(&byte_rate.to_le_bytes())
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(&block_align.to_le_bytes())
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(&bits_per_sample.to_le_bytes())
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(b"data")
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+    writer
+        .write_all(&data_size.to_le_bytes())
+        .map_err(|e| anyhow!("failed writing WAV header: {e}"))?;
+
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +100,9 @@ impl ColorFormat {
             ColorFormat::Bgra8 => Some("bgra"),
             ColorFormat::Rgb16Interleaved => Some("rgb48le"),
             ColorFormat::Rgb16Planar => Some("gbrp16le"),
-            ColorFormat::RgbF32Interleaved | ColorFormat::RgbF32Planar | ColorFormat::BgraF32 => None,
+            ColorFormat::RgbF32Interleaved | ColorFormat::RgbF32Planar | ColorFormat::BgraF32 => {
+                None
+            }
         }
     }
 
@@ -86,13 +146,18 @@ pub fn pixel_size_bytes(resource_format: ResourceFormat) -> usize {
 ///
 /// # Errors
 /// Returns an error if `FFmpeg` pixel format is unknown for `color_format`.
-pub fn ffmpeg_args(color_format: ColorFormat, width: u32, height: u32, framerate: f32) -> Result<String> {
+pub fn ffmpeg_args(
+    color_format: ColorFormat,
+    width: u32,
+    height: u32,
+    framerate: f32,
+) -> Result<String> {
     let pix_fmt = color_format
         .ffmpeg_pixel_format()
         .ok_or_else(|| anyhow!("FFmpeg pixel format unknown for: {color_format:?}"))?;
 
     let mut s = format!(
-        "-f rawvideo -pixel_format {pix_fmt} -s {width}x{height} -r {framerate} -i pipe:0 "
+        "-f rawvideo -pix_fmt {pix_fmt} -video_size {width}x{height} -framerate {framerate} -i pipe:0 "
     );
 
     if color_format.needs_planar_channel_fix() {
@@ -154,11 +219,102 @@ impl Decoder {
         &self.clip_info
     }
 
+    pub fn extract_audio_wav_to_writer(&mut self, mut writer: Box<dyn Write + Send>) -> Result<()> {
+        let mut audio = self
+            .clip
+            .get_audio()
+            .map_err(|e| anyhow!(e.to_string()))?
+            .ok_or_else(|| anyhow!("clip has no embedded audio"))?;
+
+        let _format = audio.get_format().map_err(|e| anyhow!(e.to_string()))?;
+        let bit_depth = audio.get_bit_depth().map_err(|e| anyhow!(e.to_string()))?;
+        let channel_count = audio
+            .get_channel_count()
+            .map_err(|e| anyhow!(e.to_string()))?;
+        let sample_rate = audio
+            .get_sample_rate()
+            .map_err(|e| anyhow!(e.to_string()))?;
+        let sample_count = audio
+            .get_sample_count()
+            .map_err(|e| anyhow!(e.to_string()))?;
+
+        if bit_depth == 0 || bit_depth % 8 != 0 {
+            return Err(anyhow!("unsupported audio bit depth: {bit_depth}"));
+        }
+
+        let channels: u16 = channel_count
+            .try_into()
+            .map_err(|_| anyhow!("channel count too large: {channel_count}"))?;
+        let bits_per_sample: u16 = bit_depth
+            .try_into()
+            .map_err(|_| anyhow!("bit depth too large: {bit_depth}"))?;
+        let bytes_per_sample: u16 = bits_per_sample / 8;
+        let block_align: u16 = channels
+            .checked_mul(bytes_per_sample)
+            .ok_or_else(|| anyhow!("invalid audio block align"))?;
+        let byte_rate: u32 = sample_rate
+            .checked_mul(u32::from(block_align))
+            .ok_or_else(|| anyhow!("invalid audio byte rate"))?;
+        let data_size: u64 = sample_count
+            .checked_mul(u64::from(block_align))
+            .ok_or_else(|| anyhow!("invalid audio data size"))?;
+
+        let data_size_u32: u32 = data_size
+            .try_into()
+            .map_err(|_| anyhow!("audio too large for WAV container"))?;
+
+        write_wav_header(
+            &mut writer,
+            channels,
+            sample_rate,
+            byte_rate,
+            block_align,
+            bits_per_sample,
+            data_size_u32,
+        )?;
+
+        let mut sample_frame_index: i64 = 0;
+        let mut remaining: u64 = sample_count;
+        let frames_per_chunk: u32 = 4096;
+        let mut buf = vec![0u8; frames_per_chunk as usize * block_align as usize];
+
+        while remaining != 0 {
+            let max_frames: u32 = u32::try_from(remaining.min(u64::from(frames_per_chunk)))
+                .map_err(|_| anyhow!("invalid remaining audio frame count"))?;
+            let want_bytes = max_frames as usize * block_align as usize;
+
+            let (samples_read, bytes_read) = audio
+                .get_samples(sample_frame_index, &mut buf[..want_bytes], max_frames)
+                .map_err(|e| anyhow!(e.to_string()))?;
+
+            if samples_read == 0 || bytes_read == 0 {
+                return Err(anyhow!("failed to read audio samples from clip"));
+            }
+
+            writer
+                .write_all(&buf[..bytes_read as usize])
+                .map_err(|e| anyhow!("failed writing audio WAV data: {e}"))?;
+
+            sample_frame_index = sample_frame_index
+                .checked_add(i64::from(samples_read))
+                .ok_or_else(|| anyhow!("audio sample index overflow"))?;
+            remaining = remaining
+                .checked_sub(u64::from(samples_read))
+                .ok_or_else(|| anyhow!("audio sample count underflow"))?;
+        }
+
+        Ok(())
+    }
+
     /// Probes the processed output dimensions for a single frame.
     ///
     /// # Errors
     /// Returns an error if jobs cannot be created/submitted or if the callback fails to report dimensions.
-    pub fn probe_processed_dimensions(&mut self, color_format: ColorFormat, scale: ResolutionScale) -> Result<(u32, u32)> {
+    pub fn probe_processed_dimensions(
+        &mut self,
+        color_format: ColorFormat,
+        scale: ResolutionScale,
+    ) -> Result<(u32, u32)> {
         let state = Arc::new(DecodeState {
             verbose: false,
             in_flight: AtomicUsize::new(0),
@@ -168,10 +324,13 @@ impl Decoder {
             color_format,
             scale,
             processed_width: Mutex::new(None),
+            error: Mutex::new(None),
             output: None,
         });
 
-        let callback = FrameProcessor { state: state.clone() };
+        let callback = FrameProcessor {
+            state: state.clone(),
+        };
         let mut callback_err: Option<anyhow::Error> = None;
 
         self.codec
@@ -231,7 +390,10 @@ impl Decoder {
     /// # Errors
     /// Returns an error if job creation/submission fails, if writing fails (except `BrokenPipe`),
     /// or if `flush_jobs` fails.
-    #[allow(clippy::too_many_arguments, reason = "public API; changing signature would be a breaking change")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "public API; changing signature would be a breaking change"
+    )]
     pub fn decode_to_writer(
         &mut self,
         writer: Box<dyn Write + Send>,
@@ -251,72 +413,84 @@ impl Decoder {
             color_format,
             scale,
             processed_width: Mutex::new(None),
+            error: Mutex::new(None),
             output: Some(Mutex::new(writer)),
         });
 
-        let callback = FrameProcessor { state: state.clone() };
+        let callback = FrameProcessor {
+            state: state.clone(),
+        };
         let mut callback_err: Option<anyhow::Error> = None;
 
         self.codec
             .with_callback(callback, |codec| {
-            let mut frame_index = frame_in;
-            while frame_index < frame_out {
-                if state.done.load(Ordering::Acquire) {
-                    break;
-                }
-                while state.in_flight.load(Ordering::Acquire) >= state.max_in_flight {
+                let mut frame_index = frame_in;
+                while frame_index < frame_out {
                     if state.done.load(Ordering::Acquire) {
                         break;
                     }
+                    while state.in_flight.load(Ordering::Acquire) >= state.max_in_flight {
+                        if state.done.load(Ordering::Acquire) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_micros(50));
+                    }
+
+                    if state.done.load(Ordering::Acquire) {
+                        break;
+                    }
+
+                    let Ok(mut read_job) = self.clip.create_job_read_frame(frame_index) else {
+                        break;
+                    };
+
+                    let ud = Box::new(JobUserData {
+                        state: state.clone(),
+                        frame_index,
+                    });
+
+                    let ud_ptr = Box::into_raw(ud);
+                    unsafe {
+                        if let Err(e) = read_job.set_user_data(ud_ptr.cast::<c_void>()) {
+                            drop(Box::from_raw(ud_ptr));
+                            callback_err = Some(e.into());
+                            break;
+                        }
+                    }
+
+                    match read_job.submit() {
+                        Ok(()) => {
+                            state.in_flight.fetch_add(1, Ordering::AcqRel);
+                            std::mem::forget(read_job);
+                        }
+                        Err(e) => unsafe {
+                            drop(Box::from_raw(ud_ptr));
+                            callback_err = Some(e.into());
+                        },
+                    }
+                    frame_index += 1;
+                }
+
+                while state.in_flight.load(Ordering::Acquire) != 0 {
                     std::thread::sleep(Duration::from_micros(50));
                 }
 
-                if state.done.load(Ordering::Acquire) {
-                    break;
+                if let Err(e) = codec.flush_jobs() {
+                    callback_err = Some(e.into());
                 }
-
-                let Ok(mut read_job) = self.clip.create_job_read_frame(frame_index) else {
-                    break;
-                };
-
-                let ud = Box::new(JobUserData {
-                    state: state.clone(),
-                    frame_index,
-                });
-
-                let ud_ptr = Box::into_raw(ud);
-                unsafe {
-                    if let Err(e) = read_job.set_user_data(ud_ptr.cast::<c_void>()) {
-                        drop(Box::from_raw(ud_ptr));
-                        callback_err = Some(e.into());
-                        break;
-                    }
-                }
-
-                match read_job.submit() {
-                    Ok(()) => {
-                        state.in_flight.fetch_add(1, Ordering::AcqRel);
-                        std::mem::forget(read_job);
-                    }
-                    Err(e) => unsafe {
-                        drop(Box::from_raw(ud_ptr));
-                        callback_err = Some(e.into());
-                    },
-                }
-                frame_index += 1;
-            }
-
-            while state.in_flight.load(Ordering::Acquire) != 0 {
-                std::thread::sleep(Duration::from_micros(50));
-            }
-
-            if let Err(e) = codec.flush_jobs() {
-                callback_err = Some(e.into());
-            }
-        })
+            })
             .map_err(|e| box_err(&*e))?;
 
         if let Some(e) = callback_err {
+            return Err(e);
+        }
+
+        if let Some(e) = state
+            .error
+            .lock()
+            .map_err(|_| anyhow!("error mutex poisoned"))?
+            .take()
+        {
             return Err(e);
         }
 
@@ -333,6 +507,7 @@ struct DecodeState {
     color_format: ColorFormat,
     scale: ResolutionScale,
     processed_width: Mutex<Option<(u32, u32)>>,
+    error: Mutex<Option<anyhow::Error>>,
     output: Option<Mutex<Box<dyn Write + Send>>>,
 }
 
@@ -398,7 +573,11 @@ impl FrameProcessor {
 }
 
 impl Callback for FrameProcessor {
-    fn read_complete(&mut self, mut job: Job, result: std::result::Result<Frame, blackmagic_raw_sys::Error>) {
+    fn read_complete(
+        &mut self,
+        mut job: Job,
+        result: std::result::Result<Frame, blackmagic_raw_sys::Error>,
+    ) {
         let state = self.state.clone();
         let ud_ptr = unsafe { Self::get_user_data(&mut job) };
 
@@ -416,12 +595,24 @@ impl Callback for FrameProcessor {
             return;
         };
 
-        if frame.set_resource_format(state.color_format.to_resource_format()).is_err() {
+        if let Err(e) = frame.set_resource_format(state.color_format.to_resource_format()) {
+            let _ = state.error.lock().map(|mut err| {
+                if err.is_none() {
+                    *err = Some(e.into());
+                }
+            });
+            state.done.store(true, Ordering::Release);
             Self::finish_frame(&state);
             return;
         }
 
-        if frame.set_resolution_scale(state.scale).is_err() {
+        if let Err(e) = frame.set_resolution_scale(state.scale) {
+            let _ = state.error.lock().map(|mut err| {
+                if err.is_none() {
+                    *err = Some(e.into());
+                }
+            });
+            state.done.store(true, Ordering::Release);
             Self::finish_frame(&state);
             return;
         }
@@ -463,7 +654,21 @@ impl Callback for FrameProcessor {
         }
 
         if let Ok(mut img) = result {
-            let _ = Self::write_image(&state, &mut img);
+            if let Err(e) = Self::write_image(&state, &mut img) {
+                let _ = state.error.lock().map(|mut err| {
+                    if err.is_none() {
+                        *err = Some(e);
+                    }
+                });
+                state.done.store(true, Ordering::Release);
+            }
+        } else if let Err(e) = result {
+            let _ = state.error.lock().map(|mut err| {
+                if err.is_none() {
+                    *err = Some(e.into());
+                }
+            });
+            state.done.store(true, Ordering::Release);
         }
 
         if let Some(ud_ptr) = ud_ptr {

@@ -1,11 +1,18 @@
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
-#![allow(clippy::unreadable_literal, reason = "bindgen-generated constants in bindings.rs")]
-#![allow(clippy::pub_underscore_fields, reason = "bindgen-generated COM base fields in bindings.rs")]
+#![allow(
+    clippy::unreadable_literal,
+    reason = "bindgen-generated constants in bindings.rs"
+)]
+#![allow(
+    clippy::pub_underscore_fields,
+    reason = "bindgen-generated COM base fields in bindings.rs"
+)]
 include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 
-#[macro_use] extern crate simple_error;
+#[macro_use]
+extern crate simple_error;
 
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::{CStr, CString, c_void};
 use std::fmt;
 use std::os::raw::{c_char, c_float};
 
@@ -18,10 +25,14 @@ pub struct Error {
 pub struct ResolutionScale(pub u32);
 
 impl ResolutionScale {
-    pub const FULL: ResolutionScale = ResolutionScale(_BlackmagicRawResolutionScale_blackmagicRawResolutionScaleFull);
-    pub const HALF: ResolutionScale = ResolutionScale(_BlackmagicRawResolutionScale_blackmagicRawResolutionScaleHalf);
-    pub const QUARTER: ResolutionScale = ResolutionScale(_BlackmagicRawResolutionScale_blackmagicRawResolutionScaleQuarter);
-    pub const EIGHTH: ResolutionScale = ResolutionScale(_BlackmagicRawResolutionScale_blackmagicRawResolutionScaleEighth);
+    pub const FULL: ResolutionScale =
+        ResolutionScale(_BlackmagicRawResolutionScale_blackmagicRawResolutionScaleFull);
+    pub const HALF: ResolutionScale =
+        ResolutionScale(_BlackmagicRawResolutionScale_blackmagicRawResolutionScaleHalf);
+    pub const QUARTER: ResolutionScale =
+        ResolutionScale(_BlackmagicRawResolutionScale_blackmagicRawResolutionScaleQuarter);
+    pub const EIGHTH: ResolutionScale =
+        ResolutionScale(_BlackmagicRawResolutionScale_blackmagicRawResolutionScaleEighth);
 }
 
 impl fmt::Display for Error {
@@ -35,9 +46,7 @@ impl std::error::Error for Error {}
 fn void_result(result: HRESULT) -> Result<(), Error> {
     match result {
         0 => Ok(()),
-        result => Err(Error{
-            result,
-        }),
+        result => Err(Error { result }),
     }
 }
 
@@ -45,15 +54,13 @@ fn void_option_result(result: HRESULT) -> Result<Option<()>, Error> {
     match result {
         0 => Ok(Some(())),
         1 => Ok(None),
-        result => Err(Error{
-            result,
-        }),
+        result => Err(Error { result }),
     }
 }
 
 impl REFIID {
     fn new(b: [u8; 16]) -> REFIID {
-        REFIID{
+        REFIID {
             byte0: b[0],
             byte1: b[1],
             byte2: b[2],
@@ -100,9 +107,11 @@ impl Factory {
             let path = CString::new(path)?;
             let iterator = create_blackmagic_raw_factory_instance_from_path(path.as_ptr());
             if iterator.is_null() {
-                bail!("unable to create blackmagic raw factory. the latest drivers may need to be installed");
+                bail!(
+                    "unable to create blackmagic raw factory. the latest drivers may need to be installed"
+                );
             }
-            Ok(Factory{
+            Ok(Factory {
                 implementation: iterator,
             })
         }
@@ -115,9 +124,12 @@ impl Factory {
     pub fn create_codec(&self) -> Result<Codec, Error> {
         let mut codec: *mut IBlackmagicRaw = std::ptr::null_mut();
         unsafe {
-            void_result(blackmagic_raw_factory_create_codec(self.implementation, &raw mut codec))?;
+            void_result(blackmagic_raw_factory_create_codec(
+                self.implementation,
+                &raw mut codec,
+            ))?;
         }
-        Ok(Codec{
+        Ok(Codec {
             implementation: codec,
         })
     }
@@ -147,9 +159,13 @@ impl Codec {
         let path = CString::new(path)?;
         let mut clip: *mut IBlackmagicRawClip = std::ptr::null_mut();
         unsafe {
-            void_result(blackmagic_raw_open_clip(self.implementation, path.as_ptr(), &raw mut clip))?;
+            void_result(blackmagic_raw_open_clip(
+                self.implementation,
+                path.as_ptr(),
+                &raw mut clip,
+            ))?;
         }
-        Ok(Clip{
+        Ok(Clip {
             implementation: clip,
         })
     }
@@ -161,18 +177,28 @@ impl Codec {
     pub fn get_configuration(&mut self) -> Result<Configuration, Error> {
         let mut iface: *mut IBlackmagicRawConfiguration = std::ptr::null_mut();
         unsafe {
-            void_result(blackmagic_raw_codec_get_configuration(self.implementation, &raw mut iface))?;
+            void_result(blackmagic_raw_codec_get_configuration(
+                self.implementation,
+                &raw mut iface,
+            ))?;
         }
-        Ok(Configuration { implementation: iface })
+        Ok(Configuration {
+            implementation: iface,
+        })
     }
 
     /// Runs a closure with a temporarily installed callback.
     ///
     /// # Errors
     /// Returns an error if installing or removing the callback fails.
-    pub fn with_callback<'a, T, F, V>(&mut self, callback: T, f: F) -> Result<V, Box<dyn std::error::Error>>
-        where T: Callback + Send + 'a,
-              F: FnOnce(&mut Codec) -> V,
+    pub fn with_callback<'a, T, F, V>(
+        &mut self,
+        callback: T,
+        f: F,
+    ) -> Result<V, Box<dyn std::error::Error>>
+    where
+        T: Callback + Send + 'a,
+        F: FnOnce(&mut Codec) -> V,
     {
         let mut callback: Box<dyn Callback + Send + 'a> = Box::new(callback);
         unsafe {
@@ -194,19 +220,22 @@ impl Codec {
     ///
     /// # Errors
     /// Returns an error if the SDK call fails.
-    pub unsafe fn set_callback<'a>(&mut self, callback: Option<*mut Box<dyn Callback + Send + 'a>>) -> Result<(), Error> {
+    pub unsafe fn set_callback<'a>(
+        &mut self,
+        callback: Option<*mut Box<dyn Callback + Send + 'a>>,
+    ) -> Result<(), Error> {
         match callback {
             Some(callback) => {
-                let callback = unsafe {
-                    create_blackmagic_raw_callback(callback.cast::<c_void>())
-                };
-                let result = void_result(unsafe { blackmagic_raw_set_callback(self.implementation, callback) });
+                let callback = unsafe { create_blackmagic_raw_callback(callback.cast::<c_void>()) };
+                let result = void_result(unsafe {
+                    blackmagic_raw_set_callback(self.implementation, callback)
+                });
                 unsafe { blackmagic_raw_unknown_release(callback.cast::<IUnknown>()) };
                 result
-            },
-            None => {
-                void_result(unsafe { blackmagic_raw_set_callback(self.implementation, std::ptr::null_mut()) })
-            },
+            }
+            None => void_result(unsafe {
+                blackmagic_raw_set_callback(self.implementation, std::ptr::null_mut())
+            }),
         }
     }
 
@@ -215,9 +244,7 @@ impl Codec {
     /// # Errors
     /// Returns an error if the SDK call fails.
     pub fn flush_jobs(&mut self) -> Result<(), Error> {
-        unsafe {
-            void_result(blackmagic_raw_flush_jobs(self.implementation))
-        }
+        unsafe { void_result(blackmagic_raw_flush_jobs(self.implementation)) }
     }
 }
 
@@ -241,7 +268,12 @@ impl Configuration {
     /// # Errors
     /// Returns an error if the SDK call fails.
     pub fn set_cpu_threads(&mut self, thread_count: u32) -> Result<(), Error> {
-        unsafe { void_result(blackmagic_raw_configuration_set_cpu_threads(self.implementation, thread_count)) }
+        unsafe {
+            void_result(blackmagic_raw_configuration_set_cpu_threads(
+                self.implementation,
+                thread_count,
+            ))
+        }
     }
 }
 
@@ -262,7 +294,7 @@ impl Drop for Clip {
 impl Clip {
     unsafe fn new_ref(clip: *mut IBlackmagicRawClip) -> Clip {
         unsafe { blackmagic_raw_unknown_add_ref(clip.cast::<IUnknown>()) };
-        Clip{
+        Clip {
             implementation: clip,
         }
     }
@@ -274,7 +306,10 @@ impl Clip {
     pub fn get_width(&mut self) -> Result<u32, Error> {
         let mut width = 0;
         unsafe {
-            void_result(blackmagic_raw_clip_get_width(self.implementation, &raw mut width))?;
+            void_result(blackmagic_raw_clip_get_width(
+                self.implementation,
+                &raw mut width,
+            ))?;
         }
         Ok(width)
     }
@@ -286,7 +321,10 @@ impl Clip {
     pub fn get_height(&mut self) -> Result<u32, Error> {
         let mut height = 0;
         unsafe {
-            void_result(blackmagic_raw_clip_get_height(self.implementation, &raw mut height))?;
+            void_result(blackmagic_raw_clip_get_height(
+                self.implementation,
+                &raw mut height,
+            ))?;
         }
         Ok(height)
     }
@@ -298,7 +336,10 @@ impl Clip {
     pub fn get_frame_rate(&mut self) -> Result<f32, Error> {
         let mut frame_rate = 0.0;
         unsafe {
-            void_result(blackmagic_raw_clip_get_frame_rate(self.implementation, &raw mut frame_rate))?;
+            void_result(blackmagic_raw_clip_get_frame_rate(
+                self.implementation,
+                &raw mut frame_rate,
+            ))?;
         }
         Ok(frame_rate)
     }
@@ -310,7 +351,10 @@ impl Clip {
     pub fn get_frame_count(&mut self) -> Result<u64, Error> {
         let mut frame_count = 0;
         unsafe {
-            void_result(blackmagic_raw_clip_get_frame_count(self.implementation, &raw mut frame_count))?;
+            void_result(blackmagic_raw_clip_get_frame_count(
+                self.implementation,
+                &raw mut frame_count,
+            ))?;
         }
         Ok(frame_count)
     }
@@ -322,9 +366,12 @@ impl Clip {
     pub fn get_metadata_iterator(&mut self) -> Result<MetadataIterator, Error> {
         let mut iface: *mut IBlackmagicRawMetadataIterator = std::ptr::null_mut();
         unsafe {
-            void_result(blackmagic_raw_clip_get_metadata_iterator(self.implementation, &raw mut iface))?;
+            void_result(blackmagic_raw_clip_get_metadata_iterator(
+                self.implementation,
+                &raw mut iface,
+            ))?;
         }
-        Ok(MetadataIterator{
+        Ok(MetadataIterator {
             implementation: iface,
         })
     }
@@ -347,9 +394,14 @@ impl Clip {
     /// Returns an error if the SDK call fails.
     pub fn get_audio(&mut self) -> Result<Option<ClipAudio>, Error> {
         unsafe {
-            Ok(self.query_interface::<IBlackmagicRawClipAudio>(REFIID::new([0x76,0xD4,0xAC,0xED,0xE0,0xD6,0x45,0xBB,0xB5,0x47,0x56,0xB7,0x43,0x5B,0x2A,0x1D]))?.map(|audio| ClipAudio{
-                implementation: audio,
-            }))
+            Ok(self
+                .query_interface::<IBlackmagicRawClipAudio>(REFIID::new([
+                    0x76, 0xD4, 0xAC, 0xED, 0xE0, 0xD6, 0x45, 0xBB, 0xB5, 0x47, 0x56, 0xB7, 0x43,
+                    0x5B, 0x2A, 0x1D,
+                ]))?
+                .map(|audio| ClipAudio {
+                    implementation: audio,
+                }))
         }
     }
 
@@ -360,9 +412,13 @@ impl Clip {
     pub fn create_job_read_frame(&mut self, frame: u64) -> Result<Job, Error> {
         let mut job: *mut IBlackmagicRawJob = std::ptr::null_mut();
         unsafe {
-            void_result(blackmagic_raw_clip_create_job_read_frame(self.implementation, frame, &raw mut job))?;
+            void_result(blackmagic_raw_clip_create_job_read_frame(
+                self.implementation,
+                frame,
+                &raw mut job,
+            ))?;
         }
-        Ok(Job{
+        Ok(Job {
             implementation: job,
         })
     }
@@ -372,13 +428,26 @@ impl Clip {
     ///
     /// # Errors
     /// Returns an error if the file name contains an interior NUL byte or if the SDK call fails.
-    pub fn create_job_trim(&mut self, file_name: String, frame_index: u64, frame_count: u64) -> Result<Job, Box<dyn std::error::Error>> {
+    pub fn create_job_trim(
+        &mut self,
+        file_name: String,
+        frame_index: u64,
+        frame_count: u64,
+    ) -> Result<Job, Box<dyn std::error::Error>> {
         let mut job: *mut IBlackmagicRawJob = std::ptr::null_mut();
         let file_name = CString::new(file_name)?;
         unsafe {
-            void_result(blackmagic_raw_clip_create_job_trim(self.implementation, file_name.as_ptr(), frame_index, frame_count, std::ptr::null_mut(), std::ptr::null_mut(), &raw mut job))?;
+            void_result(blackmagic_raw_clip_create_job_trim(
+                self.implementation,
+                file_name.as_ptr(),
+                frame_index,
+                frame_count,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &raw mut job,
+            ))?;
         }
-        Ok(Job{
+        Ok(Job {
             implementation: job,
         })
     }
@@ -399,6 +468,36 @@ impl Drop for ClipAudio {
 }
 
 impl ClipAudio {
+    /// Returns the audio sample format.
+    ///
+    /// # Errors
+    /// Returns an error if the SDK call fails.
+    pub fn get_format(&mut self) -> Result<BlackmagicRawAudioFormat, Error> {
+        let mut ret = 0;
+        unsafe {
+            void_result(blackmagic_raw_clip_audio_get_format(
+                self.implementation,
+                &raw mut ret,
+            ))?;
+        }
+        Ok(ret)
+    }
+
+    /// Returns the audio bit depth.
+    ///
+    /// # Errors
+    /// Returns an error if the SDK call fails.
+    pub fn get_bit_depth(&mut self) -> Result<u32, Error> {
+        let mut ret = 0;
+        unsafe {
+            void_result(blackmagic_raw_clip_audio_get_bit_depth(
+                self.implementation,
+                &raw mut ret,
+            ))?;
+        }
+        Ok(ret)
+    }
+
     /// Returns the number of audio channels.
     ///
     /// # Errors
@@ -406,7 +505,10 @@ impl ClipAudio {
     pub fn get_channel_count(&mut self) -> Result<u32, Error> {
         let mut ret = 0;
         unsafe {
-            void_result(blackmagic_raw_clip_audio_get_channel_count(self.implementation, &raw mut ret))?;
+            void_result(blackmagic_raw_clip_audio_get_channel_count(
+                self.implementation,
+                &raw mut ret,
+            ))?;
         }
         Ok(ret)
     }
@@ -418,7 +520,10 @@ impl ClipAudio {
     pub fn get_sample_rate(&mut self) -> Result<u32, Error> {
         let mut ret = 0;
         unsafe {
-            void_result(blackmagic_raw_clip_audio_get_sample_rate(self.implementation, &raw mut ret))?;
+            void_result(blackmagic_raw_clip_audio_get_sample_rate(
+                self.implementation,
+                &raw mut ret,
+            ))?;
         }
         Ok(ret)
     }
@@ -430,9 +535,43 @@ impl ClipAudio {
     pub fn get_sample_count(&mut self) -> Result<u64, Error> {
         let mut ret = 0;
         unsafe {
-            void_result(blackmagic_raw_clip_audio_get_sample_count(self.implementation, &raw mut ret))?;
+            void_result(blackmagic_raw_clip_audio_get_sample_count(
+                self.implementation,
+                &raw mut ret,
+            ))?;
         }
         Ok(ret)
+    }
+
+    /// Reads PCM audio samples into `buffer`.
+    ///
+    /// Returns `(samples_read, bytes_read)`.
+    ///
+    /// # Errors
+    /// Returns an error if the SDK call fails.
+    pub fn get_samples(
+        &mut self,
+        sample_frame_index: i64,
+        buffer: &mut [u8],
+        max_sample_count: u32,
+    ) -> Result<(u32, u32), Error> {
+        let mut samples_read: u32 = 0;
+        let mut bytes_read: u32 = 0;
+        let buffer_size_bytes = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+
+        unsafe {
+            void_result(blackmagic_raw_clip_audio_get_samples(
+                self.implementation,
+                sample_frame_index,
+                buffer.as_mut_ptr().cast::<c_void>(),
+                buffer_size_bytes,
+                max_sample_count,
+                &raw mut samples_read,
+                &raw mut bytes_read,
+            ))?;
+        }
+
+        Ok((samples_read, bytes_read))
     }
 }
 
@@ -453,7 +592,7 @@ impl Drop for Job {
 impl Job {
     unsafe fn new_ref(job: *mut IBlackmagicRawJob) -> Job {
         unsafe { blackmagic_raw_unknown_add_ref(job.cast::<IUnknown>()) };
-        Job{
+        Job {
             implementation: job,
         }
     }
@@ -463,9 +602,7 @@ impl Job {
     /// # Errors
     /// Returns an error if the SDK call fails.
     pub fn submit(&mut self) -> Result<(), Error> {
-        unsafe {
-            void_result(blackmagic_raw_job_submit(self.implementation))
-        }
+        unsafe { void_result(blackmagic_raw_job_submit(self.implementation)) }
     }
 
     /// Sets user data for the job.
@@ -489,7 +626,9 @@ impl Job {
     /// Returns an error if the SDK call fails.
     pub unsafe fn get_user_data(&mut self) -> Result<*mut c_void, Error> {
         let mut out: *mut c_void = std::ptr::null_mut();
-        void_result(unsafe { blackmagic_raw_job_get_user_data(self.implementation, &raw mut out) })?;
+        void_result(unsafe {
+            blackmagic_raw_job_get_user_data(self.implementation, &raw mut out)
+        })?;
         Ok(out)
     }
 }
@@ -498,15 +637,24 @@ impl Job {
 pub struct ResourceFormat(pub u32);
 
 impl ResourceFormat {
-    pub const FORMAT_RGBAU8: ResourceFormat = ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBAU8);
-    pub const FORMAT_BGRAU8: ResourceFormat = ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatBGRAU8);
-    pub const FORMAT_RGBU16: ResourceFormat = ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBU16);
-    pub const FORMAT_RGBAU16: ResourceFormat = ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBAU16);
-    pub const FORMAT_BGRAU16: ResourceFormat = ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatBGRAU16);
-    pub const FORMAT_RGBU16_PLANAR: ResourceFormat = ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBU16Planar);
-    pub const FORMAT_RGBF32: ResourceFormat = ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBF32);
-    pub const FORMAT_RGBF32_PLANAR: ResourceFormat = ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBF32Planar);
-    pub const FORMAT_BGRAF32: ResourceFormat = ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatBGRAF32);
+    pub const FORMAT_RGBAU8: ResourceFormat =
+        ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBAU8);
+    pub const FORMAT_BGRAU8: ResourceFormat =
+        ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatBGRAU8);
+    pub const FORMAT_RGBU16: ResourceFormat =
+        ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBU16);
+    pub const FORMAT_RGBAU16: ResourceFormat =
+        ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBAU16);
+    pub const FORMAT_BGRAU16: ResourceFormat =
+        ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatBGRAU16);
+    pub const FORMAT_RGBU16_PLANAR: ResourceFormat =
+        ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBU16Planar);
+    pub const FORMAT_RGBF32: ResourceFormat =
+        ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBF32);
+    pub const FORMAT_RGBF32_PLANAR: ResourceFormat =
+        ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatRGBF32Planar);
+    pub const FORMAT_BGRAF32: ResourceFormat =
+        ResourceFormat(_BlackmagicRawResourceFormat_blackmagicRawResourceFormatBGRAF32);
 }
 
 pub struct Frame {
@@ -526,7 +674,7 @@ impl Drop for Frame {
 impl Frame {
     unsafe fn new_ref(frame: *mut IBlackmagicRawFrame) -> Frame {
         unsafe { blackmagic_raw_unknown_add_ref(frame.cast::<IUnknown>()) };
-        Frame{
+        Frame {
             implementation: frame,
         }
     }
@@ -537,7 +685,10 @@ impl Frame {
     /// Returns an error if the SDK call fails.
     pub fn set_resource_format(&mut self, format: ResourceFormat) -> Result<(), Error> {
         unsafe {
-            void_result(blackmagic_raw_frame_set_resource_format(self.implementation, format.0))
+            void_result(blackmagic_raw_frame_set_resource_format(
+                self.implementation,
+                format.0,
+            ))
         }
     }
 
@@ -547,7 +698,10 @@ impl Frame {
     /// Returns an error if the SDK call fails.
     pub fn set_resolution_scale(&mut self, scale: ResolutionScale) -> Result<(), Error> {
         unsafe {
-            void_result(blackmagic_raw_frame_set_resolution_scale(self.implementation, scale.0))
+            void_result(blackmagic_raw_frame_set_resolution_scale(
+                self.implementation,
+                scale.0,
+            ))
         }
     }
 
@@ -555,18 +709,27 @@ impl Frame {
     ///
     /// # Errors
     /// Returns an error if the SDK call fails.
-    pub fn create_job_decode_and_process_frame(&mut self, clip_processing_attributes: Option<ClipProcessingAttributes>, frame_processing_attributes: Option<FrameProcessingAttributes>) -> Result<Job, Error> {
+    pub fn create_job_decode_and_process_frame(
+        &mut self,
+        clip_processing_attributes: Option<ClipProcessingAttributes>,
+        frame_processing_attributes: Option<FrameProcessingAttributes>,
+    ) -> Result<Job, Error> {
         let mut job: *mut IBlackmagicRawJob = std::ptr::null_mut();
         unsafe {
-            void_result(blackmagic_raw_frame_create_job_decode_and_process_frame(self.implementation, match clip_processing_attributes {
-                Some(obj) => obj.implementation,
-                None => std::ptr::null_mut(),
-            }, match frame_processing_attributes {
-                Some(obj) => obj.implementation,
-                None => std::ptr::null_mut(),
-            }, &raw mut job))?;
+            void_result(blackmagic_raw_frame_create_job_decode_and_process_frame(
+                self.implementation,
+                match clip_processing_attributes {
+                    Some(obj) => obj.implementation,
+                    None => std::ptr::null_mut(),
+                },
+                match frame_processing_attributes {
+                    Some(obj) => obj.implementation,
+                    None => std::ptr::null_mut(),
+                },
+                &raw mut job,
+            ))?;
         }
-        Ok(Job{
+        Ok(Job {
             implementation: job,
         })
     }
@@ -589,7 +752,7 @@ impl Drop for ProcessedImage {
 impl ProcessedImage {
     unsafe fn new_ref(img: *mut IBlackmagicRawProcessedImage) -> ProcessedImage {
         unsafe { blackmagic_raw_unknown_add_ref(img.cast::<IUnknown>()) };
-        ProcessedImage{
+        ProcessedImage {
             implementation: img,
         }
     }
@@ -601,7 +764,10 @@ impl ProcessedImage {
     pub fn get_width(&mut self) -> Result<u32, Error> {
         let mut out = 0;
         unsafe {
-            void_result(blackmagic_raw_processed_image_get_width(self.implementation, &raw mut out))?;
+            void_result(blackmagic_raw_processed_image_get_width(
+                self.implementation,
+                &raw mut out,
+            ))?;
         }
         Ok(out)
     }
@@ -613,7 +779,10 @@ impl ProcessedImage {
     pub fn get_height(&mut self) -> Result<u32, Error> {
         let mut out = 0;
         unsafe {
-            void_result(blackmagic_raw_processed_image_get_height(self.implementation, &raw mut out))?;
+            void_result(blackmagic_raw_processed_image_get_height(
+                self.implementation,
+                &raw mut out,
+            ))?;
         }
         Ok(out)
     }
@@ -625,7 +794,10 @@ impl ProcessedImage {
     pub fn get_resource_format(&mut self) -> Result<ResourceFormat, Error> {
         let mut out: BlackmagicRawResourceFormat = 0;
         unsafe {
-            void_result(blackmagic_raw_processed_image_get_resource_format(self.implementation, &raw mut out))?;
+            void_result(blackmagic_raw_processed_image_get_resource_format(
+                self.implementation,
+                &raw mut out,
+            ))?;
         }
         Ok(ResourceFormat(out))
     }
@@ -637,7 +809,10 @@ impl ProcessedImage {
     pub fn get_resource_size_bytes(&mut self) -> Result<u32, Error> {
         let mut out = 0;
         unsafe {
-            void_result(blackmagic_raw_processed_image_get_resource_size_bytes(self.implementation, &raw mut out))?;
+            void_result(blackmagic_raw_processed_image_get_resource_size_bytes(
+                self.implementation,
+                &raw mut out,
+            ))?;
         }
         Ok(out)
     }
@@ -653,7 +828,10 @@ impl ProcessedImage {
         };
         unsafe {
             let mut buf: *mut c_void = std::ptr::null_mut();
-            void_result(blackmagic_raw_processed_image_get_resource(self.implementation, &raw mut buf))?;
+            void_result(blackmagic_raw_processed_image_get_resource(
+                self.implementation,
+                &raw mut buf,
+            ))?;
             Ok(std::slice::from_raw_parts(buf.cast::<u8>(), len))
         }
     }
@@ -693,65 +871,136 @@ pub trait Callback {
     fn process_complete(&mut self, _job: Job, _result: Result<ProcessedImage, Error>) {}
     fn trim_progress(&mut self, _job: Job, _progress: f32) {}
     fn trim_complete(&mut self, _job: Job, _result: Result<(), Error>) {}
-    fn sidecar_metadata_parse_warning(&mut self, _clip: Clip, _filename: &str, _line_number: u32, _info: &str) {}
-    fn sidecar_metadata_parse_error(&mut self, _clip: Clip, _filename: &str, _line_number: u32, _info: &str) {}
+    fn sidecar_metadata_parse_warning(
+        &mut self,
+        _clip: Clip,
+        _filename: &str,
+        _line_number: u32,
+        _info: &str,
+    ) {
+    }
+    fn sidecar_metadata_parse_error(
+        &mut self,
+        _clip: Clip,
+        _filename: &str,
+        _line_number: u32,
+        _info: &str,
+    ) {
+    }
     fn prepare_pipeline_complete(&mut self, _result: Result<(), Error>) {}
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn callback_read_complete(implementation: *mut Box<dyn Callback + Send>, job: *mut IBlackmagicRawJob, result: HRESULT, frame: *mut IBlackmagicRawFrame) {
+unsafe extern "C" fn callback_read_complete(
+    implementation: *mut Box<dyn Callback + Send>,
+    job: *mut IBlackmagicRawJob,
+    result: HRESULT,
+    frame: *mut IBlackmagicRawFrame,
+) {
     let implementation = unsafe { &mut *implementation };
     implementation.read_complete(
-        Job{ implementation: job },
+        Job {
+            implementation: job,
+        },
         void_result(result).map(|()| unsafe { Frame::new_ref(frame) }),
     );
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn callback_decode_complete(implementation: *mut Box<dyn Callback + Send>, job: *mut IBlackmagicRawJob, result: HRESULT) {
+unsafe extern "C" fn callback_decode_complete(
+    implementation: *mut Box<dyn Callback + Send>,
+    job: *mut IBlackmagicRawJob,
+    result: HRESULT,
+) {
     let implementation = unsafe { &mut *implementation };
     implementation.decode_complete(unsafe { Job::new_ref(job) }, void_result(result));
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn callback_process_complete(implementation: *mut Box<dyn Callback + Send>, job: *mut IBlackmagicRawJob, result: HRESULT, processed_image: *mut IBlackmagicRawProcessedImage) {
+unsafe extern "C" fn callback_process_complete(
+    implementation: *mut Box<dyn Callback + Send>,
+    job: *mut IBlackmagicRawJob,
+    result: HRESULT,
+    processed_image: *mut IBlackmagicRawProcessedImage,
+) {
     let implementation = unsafe { &mut *implementation };
     implementation.process_complete(
-        Job{ implementation: job },
+        Job {
+            implementation: job,
+        },
         void_result(result).map(|()| unsafe { ProcessedImage::new_ref(processed_image) }),
     );
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn callback_trim_progress(implementation: *mut Box<dyn Callback + Send>, job: *mut IBlackmagicRawJob, progress: c_float) {
+unsafe extern "C" fn callback_trim_progress(
+    implementation: *mut Box<dyn Callback + Send>,
+    job: *mut IBlackmagicRawJob,
+    progress: c_float,
+) {
     let implementation = unsafe { &mut *implementation };
     implementation.trim_progress(unsafe { Job::new_ref(job) }, progress as _);
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn callback_trim_complete(implementation: *mut Box<dyn Callback + Send>, job: *mut IBlackmagicRawJob, result: HRESULT) {
+unsafe extern "C" fn callback_trim_complete(
+    implementation: *mut Box<dyn Callback + Send>,
+    job: *mut IBlackmagicRawJob,
+    result: HRESULT,
+) {
     let implementation = unsafe { &mut *implementation };
-    implementation.trim_complete(Job{ implementation: job }, void_result(result));
+    implementation.trim_complete(
+        Job {
+            implementation: job,
+        },
+        void_result(result),
+    );
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn callback_sidecar_metadata_parse_warning(implementation: *mut Box<dyn Callback + Send>, clip: *mut IBlackmagicRawClip, filename: *const c_char, line_number: u32, info: *const c_char) {
+unsafe extern "C" fn callback_sidecar_metadata_parse_warning(
+    implementation: *mut Box<dyn Callback + Send>,
+    clip: *mut IBlackmagicRawClip,
+    filename: *const c_char,
+    line_number: u32,
+    info: *const c_char,
+) {
     let implementation = unsafe { &mut *implementation };
     let filename = unsafe { CStr::from_ptr(filename) }.to_str().unwrap_or("");
     let info = unsafe { CStr::from_ptr(info) }.to_str().unwrap_or("");
-    implementation.sidecar_metadata_parse_warning(unsafe { Clip::new_ref(clip) }, filename, line_number, info);
+    implementation.sidecar_metadata_parse_warning(
+        unsafe { Clip::new_ref(clip) },
+        filename,
+        line_number,
+        info,
+    );
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn callback_sidecar_metadata_parse_error(implementation: *mut Box<dyn Callback + Send>, clip: *mut IBlackmagicRawClip, filename: *const c_char, line_number: u32, info: *const c_char) {
+unsafe extern "C" fn callback_sidecar_metadata_parse_error(
+    implementation: *mut Box<dyn Callback + Send>,
+    clip: *mut IBlackmagicRawClip,
+    filename: *const c_char,
+    line_number: u32,
+    info: *const c_char,
+) {
     let implementation = unsafe { &mut *implementation };
     let filename = unsafe { CStr::from_ptr(filename) }.to_str().unwrap_or("");
     let info = unsafe { CStr::from_ptr(info) }.to_str().unwrap_or("");
-    implementation.sidecar_metadata_parse_error(unsafe { Clip::new_ref(clip) }, filename, line_number, info);
+    implementation.sidecar_metadata_parse_error(
+        unsafe { Clip::new_ref(clip) },
+        filename,
+        line_number,
+        info,
+    );
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn callback_prepare_pipeline_complete(implementation: *mut Box<dyn Callback + Send>, _user_data: *mut c_void, result: HRESULT) {
+unsafe extern "C" fn callback_prepare_pipeline_complete(
+    implementation: *mut Box<dyn Callback + Send>,
+    _user_data: *mut c_void,
+    result: HRESULT,
+) {
     let implementation = unsafe { &mut *implementation };
     implementation.prepare_pipeline_complete(void_result(result));
 }
@@ -802,28 +1051,40 @@ impl Value {
         let ret = match t {
             _BlackmagicRawVariantType_blackmagicRawVariantTypeU8 => {
                 let slice = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), len) };
-                Some(Value::Array(slice.iter().map(|v| Value::UInt8(*v)).collect()))
-            },
+                Some(Value::Array(
+                    slice.iter().map(|v| Value::UInt8(*v)).collect(),
+                ))
+            }
             _BlackmagicRawVariantType_blackmagicRawVariantTypeS16 => {
                 let slice = unsafe { std::slice::from_raw_parts(data.cast::<i16>(), len) };
-                Some(Value::Array(slice.iter().map(|v| Value::Int16(*v)).collect()))
-            },
+                Some(Value::Array(
+                    slice.iter().map(|v| Value::Int16(*v)).collect(),
+                ))
+            }
             _BlackmagicRawVariantType_blackmagicRawVariantTypeU16 => {
                 let slice = unsafe { std::slice::from_raw_parts(data.cast::<u16>(), len) };
-                Some(Value::Array(slice.iter().map(|v| Value::UInt16(*v)).collect()))
-            },
+                Some(Value::Array(
+                    slice.iter().map(|v| Value::UInt16(*v)).collect(),
+                ))
+            }
             _BlackmagicRawVariantType_blackmagicRawVariantTypeS32 => {
                 let slice = unsafe { std::slice::from_raw_parts(data.cast::<i32>(), len) };
-                Some(Value::Array(slice.iter().map(|v| Value::Int32(*v)).collect()))
-            },
+                Some(Value::Array(
+                    slice.iter().map(|v| Value::Int32(*v)).collect(),
+                ))
+            }
             _BlackmagicRawVariantType_blackmagicRawVariantTypeU32 => {
                 let slice = unsafe { std::slice::from_raw_parts(data.cast::<u32>(), len) };
-                Some(Value::Array(slice.iter().map(|v| Value::UInt32(*v)).collect()))
-            },
+                Some(Value::Array(
+                    slice.iter().map(|v| Value::UInt32(*v)).collect(),
+                ))
+            }
             _BlackmagicRawVariantType_blackmagicRawVariantTypeFloat32 => {
                 let slice = unsafe { std::slice::from_raw_parts(data.cast::<f32>(), len) };
-                Some(Value::Array(slice.iter().map(|v| Value::Float(*v)).collect()))
-            },
+                Some(Value::Array(
+                    slice.iter().map(|v| Value::Float(*v)).collect(),
+                ))
+            }
             _ => None,
         };
 
@@ -837,61 +1098,84 @@ impl std::iter::Iterator for MetadataIterator {
     type Item = (String, Value);
 
     fn next(&mut self) -> Option<(String, Value)> {
-        let mut value = Variant{
+        let mut value = Variant {
             vt: _BlackmagicRawVariantType_blackmagicRawVariantTypeEmpty,
-            __bindgen_anon_1: Variant__bindgen_ty_1{
-                iVal: 0,
-            },
+            __bindgen_anon_1: Variant__bindgen_ty_1 { iVal: 0 },
         };
 
         loop {
             unsafe {
-                match void_option_result(blackmagic_raw_metadata_iterator_next(self.implementation)) {
-                    Ok(Some(())) => {},
+                match void_option_result(blackmagic_raw_metadata_iterator_next(self.implementation))
+                {
+                    Ok(Some(())) => {}
                     _ => return None,
                 }
 
                 let mut buf: *mut Buffer = std::ptr::null_mut();
-                let key = match void_result(blackmagic_raw_metadata_iterator_get_key(self.implementation, &raw mut buf)) {
+                let key = match void_result(blackmagic_raw_metadata_iterator_get_key(
+                    self.implementation,
+                    &raw mut buf,
+                )) {
                     Ok(()) => {
-                        let key = std::ffi::CStr::from_ptr(buffer_data(buf).cast::<c_char>()).to_str().unwrap_or("").to_string();
+                        let key = std::ffi::CStr::from_ptr(buffer_data(buf).cast::<c_char>())
+                            .to_str()
+                            .unwrap_or("")
+                            .to_string();
                         buffer_release(buf);
                         key
-                    },
+                    }
                     _ => return None,
                 };
 
                 VariantInit(&raw mut value);
 
-                match void_result(blackmagic_raw_metadata_iterator_get_data(self.implementation, &raw mut value)) {
-                    Ok(()) => {},
+                match void_result(blackmagic_raw_metadata_iterator_get_data(
+                    self.implementation,
+                    &raw mut value,
+                )) {
+                    Ok(()) => {}
                     _ => return None,
                 }
 
                 let ret = match value.vt {
-                    _BlackmagicRawVariantType_blackmagicRawVariantTypeS16 => Value::Int16(value.__bindgen_anon_1.iVal),
-                    _BlackmagicRawVariantType_blackmagicRawVariantTypeU16 => Value::UInt16(value.__bindgen_anon_1.uiVal),
-                    _BlackmagicRawVariantType_blackmagicRawVariantTypeS32 => Value::Int32(value.__bindgen_anon_1.intVal),
-                    _BlackmagicRawVariantType_blackmagicRawVariantTypeU32 => Value::UInt32(value.__bindgen_anon_1.uintVal),
-                    _BlackmagicRawVariantType_blackmagicRawVariantTypeFloat32 => Value::Float(value.__bindgen_anon_1.fltVal),
+                    _BlackmagicRawVariantType_blackmagicRawVariantTypeS16 => {
+                        Value::Int16(value.__bindgen_anon_1.iVal)
+                    }
+                    _BlackmagicRawVariantType_blackmagicRawVariantTypeU16 => {
+                        Value::UInt16(value.__bindgen_anon_1.uiVal)
+                    }
+                    _BlackmagicRawVariantType_blackmagicRawVariantTypeS32 => {
+                        Value::Int32(value.__bindgen_anon_1.intVal)
+                    }
+                    _BlackmagicRawVariantType_blackmagicRawVariantTypeU32 => {
+                        Value::UInt32(value.__bindgen_anon_1.uintVal)
+                    }
+                    _BlackmagicRawVariantType_blackmagicRawVariantTypeFloat32 => {
+                        Value::Float(value.__bindgen_anon_1.fltVal)
+                    }
                     _BlackmagicRawVariantType_blackmagicRawVariantTypeString => {
                         let mut buf: *mut Buffer = std::ptr::null_mut();
                         blackmagic_raw_variant_get_string(&raw mut value, &raw mut buf);
-                        let s = std::ffi::CStr::from_ptr(buffer_data(buf).cast::<c_char>()).to_str().unwrap_or("").to_string();
+                        let s = std::ffi::CStr::from_ptr(buffer_data(buf).cast::<c_char>())
+                            .to_str()
+                            .unwrap_or("")
+                            .to_string();
                         buffer_release(buf);
                         Value::String(s)
-                    },
-                    _BlackmagicRawVariantType_blackmagicRawVariantTypeSafeArray => match Value::new_from_safe_array(value.__bindgen_anon_1.parray) {
-                        Ok(Some(v)) => v,
-                        Ok(None) => {
-                            VariantClear(&raw mut value);
-                            continue;
+                    }
+                    _BlackmagicRawVariantType_blackmagicRawVariantTypeSafeArray => {
+                        match Value::new_from_safe_array(value.__bindgen_anon_1.parray) {
+                            Ok(Some(v)) => v,
+                            Ok(None) => {
+                                VariantClear(&raw mut value);
+                                continue;
+                            }
+                            Err(_) => {
+                                VariantClear(&raw mut value);
+                                return None;
+                            }
                         }
-                        Err(_) => {
-                            VariantClear(&raw mut value);
-                            return None;
-                        }
-                    },
+                    }
                     _ => {
                         VariantClear(&raw mut value);
                         continue;

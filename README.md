@@ -58,6 +58,16 @@ Decode frames to stdout (pipe to FFmpeg yourself):
 
 ```bash
 cargo run -p braw-decode -- /path/to/file.braw | ffmpeg $(cargo run -p braw-decode -- --ff-format /path/to/file.braw) -y out.mov
+
+cargo install --path crates/braw-decode
+
+braw-decode -c bgra -s 1 "$FILE" \
+| ffmpeg -y \
+  $(braw-decode --ff-format -c bgra -s 1 "$FILE") \
+  -i <(braw-decode --audio-wav "$FILE") \
+  $(braw-decode --ff-quicktime) \
+  -c:a aac -b:a 160k \
+  -frames:v 10 out.mov
 ```
 
 ## Notes

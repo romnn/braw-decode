@@ -27,9 +27,12 @@ HRESULT blackmagic_raw_clip_get_metadata_iterator(IBlackmagicRawClip* clip, IBla
 HRESULT blackmagic_raw_clip_create_job_read_frame(IBlackmagicRawClip* clip, uint64_t frameIndex, IBlackmagicRawJob** job);
 HRESULT blackmagic_raw_clip_create_job_trim(IBlackmagicRawClip* clip, const char* fileName, uint64_t frameIndex, uint64_t frameCount, IBlackmagicRawClipProcessingAttributes* clipProcessingAttributes, IBlackmagicRawFrameProcessingAttributes* frameProcessingAttributes, IBlackmagicRawJob** job);
 
+HRESULT blackmagic_raw_clip_audio_get_format(IBlackmagicRawClipAudio* audio, BlackmagicRawAudioFormat* out);
+HRESULT blackmagic_raw_clip_audio_get_bit_depth(IBlackmagicRawClipAudio* audio, uint32_t* out);
 HRESULT blackmagic_raw_clip_audio_get_channel_count(IBlackmagicRawClipAudio* audio, uint32_t *out);
 HRESULT blackmagic_raw_clip_audio_get_sample_rate(IBlackmagicRawClipAudio* audio, uint32_t *out);
 HRESULT blackmagic_raw_clip_audio_get_sample_count(IBlackmagicRawClipAudio* audio, uint64_t *out);
+HRESULT blackmagic_raw_clip_audio_get_samples(IBlackmagicRawClipAudio* audio, int64_t sampleFrameIndex, void* buffer, uint32_t bufferSizeBytes, uint32_t maxSampleCount, uint32_t* samplesRead, uint32_t* bytesRead);
 
 HRESULT blackmagic_raw_metadata_iterator_next(IBlackmagicRawMetadataIterator* it);
 HRESULT blackmagic_raw_metadata_iterator_get_key(IBlackmagicRawMetadataIterator* it, Buffer** key);
