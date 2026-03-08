@@ -8,12 +8,44 @@ fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-DMG_PATH="${1:-}"
-KEEP_WORK=0
+usage() {
+  echo "usage: scripts/unpack_blackmagic_raw_sdk_macos.sh [--keep-work] [--full-sdk /path/to/dst] /path/to/Blackmagic_RAW_5.1.dmg" >&2
+}
 
-if [[ "${DMG_PATH:-}" == "--keep-work" ]]; then
-  KEEP_WORK=1
-  DMG_PATH="${2:-}"
+KEEP_WORK=0
+FULL_SDK_DST=""
+
+DMG_PATH=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --keep-work)
+      KEEP_WORK=1
+      shift
+      ;;
+    --full-sdk)
+      FULL_SDK_DST="${2:-}"
+      if [[ -z "${FULL_SDK_DST}" ]]; then
+        echo "error: --full-sdk requires a destination path" >&2
+        exit 1
+      fi
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      DMG_PATH="$1"
+      shift
+      break
+      ;;
+  esac
+done
+
+if [[ $# -gt 0 ]]; then
+  echo "error: unexpected extra arguments: $*" >&2
+  usage
+  exit 1
 fi
 
 if [[ -z "${DMG_PATH:-}" ]]; then
@@ -21,7 +53,7 @@ if [[ -z "${DMG_PATH:-}" ]]; then
     DMG_PATH="${REPO_ROOT}/Blackmagic_RAW_5.1.dmg"
   else
     echo "error: DMG path not provided and ${REPO_ROOT}/Blackmagic_RAW_5.1.dmg not found" >&2
-    echo "usage: scripts/unpack_blackmagic_raw_sdk_macos.sh [--keep-work] /path/to/Blackmagic_RAW_5.1.dmg" >&2
+    usage
     exit 1
   fi
 fi
@@ -165,6 +197,20 @@ ditto "${SRC_INCLUDE}/BlackmagicRawAPIDispatch.cpp" "${SDK_INCLUDE_DST}/Blackmag
 echo "Installing framework..." >&2
 rm -rf "${SDK_LIBS_DST}/BlackmagicRawAPI.framework"
 ditto "${SRC_LIBS}/BlackmagicRawAPI.framework" "${SDK_LIBS_DST}/BlackmagicRawAPI.framework"
+
+if [[ -n "${FULL_SDK_DST}" ]]; then
+  FULL_SDK_DST_ABS="${FULL_SDK_DST}"
+  if [[ ! "${FULL_SDK_DST_ABS}" = /* ]]; then
+    FULL_SDK_DST_ABS="${REPO_ROOT}/${FULL_SDK_DST_ABS}"
+  fi
+
+  echo "Installing full SDK copy..." >&2
+  rm -rf "${FULL_SDK_DST_ABS}"
+  mkdir -p "$(dirname "${FULL_SDK_DST_ABS}")"
+  ditto "${SRC_BASE}" "${FULL_SDK_DST_ABS}"
+  echo "Full SDK installed to:" >&2
+  echo "  ${FULL_SDK_DST_ABS}" >&2
+fi
 
 echo "Done." >&2
 echo "SDK installed to:" >&2

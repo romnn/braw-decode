@@ -3,6 +3,8 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <CoreFoundation/CoreFoundation.h>
+#include <Metal/Metal.h>
 
 struct Buffer {
     explicit Buffer(const char* data) : _data(data) {}
@@ -133,12 +135,113 @@ HRESULT blackmagic_raw_set_callback(IBlackmagicRaw* codec, IBlackmagicRawCallbac
     return codec->SetCallback(callback);
 }
 
+HRESULT blackmagic_raw_prepare_pipeline(
+    IBlackmagicRaw* codec,
+    BlackmagicRawPipeline pipeline,
+    void* pipelineContext,
+    void* pipelineCommandQueue,
+    void* userData
+) {
+    return codec->PreparePipeline(pipeline, pipelineContext, pipelineCommandQueue, userData);
+}
+
 HRESULT blackmagic_raw_flush_jobs(IBlackmagicRaw* codec) {
     return codec->FlushJobs();
 }
 
 HRESULT blackmagic_raw_codec_get_configuration(IBlackmagicRaw* codec, IBlackmagicRawConfiguration** out) {
     return codec->QueryInterface(IID_IBlackmagicRawConfiguration, (LPVOID*)out);
+}
+
+HRESULT blackmagic_raw_codec_get_configuration_ex(IBlackmagicRaw* codec, IBlackmagicRawConfigurationEx** out) {
+    return codec->QueryInterface(IID_IBlackmagicRawConfigurationEx, (LPVOID*)out);
+}
+
+HRESULT blackmagic_raw_configuration_set_pipeline(IBlackmagicRawConfiguration* configuration, BlackmagicRawPipeline pipeline, void* pipelineContext, void* pipelineCommandQueue) {
+    return configuration->SetPipeline(pipeline, pipelineContext, pipelineCommandQueue);
+}
+
+HRESULT blackmagic_raw_configuration_is_pipeline_supported(IBlackmagicRawConfiguration* configuration, BlackmagicRawPipeline pipeline, bool* pipelineSupported) {
+    return configuration->IsPipelineSupported(pipeline, pipelineSupported);
+}
+
+HRESULT blackmagic_raw_configuration_ex_get_resource_manager(IBlackmagicRawConfigurationEx* configuration, IBlackmagicRawResourceManager** out) {
+    return configuration->GetResourceManager(out);
+}
+
+HRESULT blackmagic_raw_resource_manager_get_resource_host_pointer(
+    IBlackmagicRawResourceManager* manager,
+    void* context,
+    void* commandQueue,
+    void* resource,
+    BlackmagicRawResourceType resourceType,
+    void** hostPointer
+) {
+    return manager->GetResourceHostPointer(context, commandQueue, resource, resourceType, hostPointer);
+}
+
+HRESULT blackmagic_raw_resource_manager_create_resource(
+    IBlackmagicRawResourceManager* manager,
+    void* context,
+    void* commandQueue,
+    uint32_t sizeBytes,
+    BlackmagicRawResourceType type,
+    BlackmagicRawResourceUsage usage,
+    void** resource
+) {
+    return manager->CreateResource(context, commandQueue, sizeBytes, type, usage, resource);
+}
+
+HRESULT blackmagic_raw_resource_manager_release_resource(
+    IBlackmagicRawResourceManager* manager,
+    void* context,
+    void* commandQueue,
+    void* resource,
+    BlackmagicRawResourceType type
+) {
+    return manager->ReleaseResource(context, commandQueue, resource, type);
+}
+
+HRESULT blackmagic_raw_resource_manager_copy_resource(
+    IBlackmagicRawResourceManager* manager,
+    void* context,
+    void* commandQueue,
+    void* source,
+    BlackmagicRawResourceType sourceType,
+    void* destination,
+    BlackmagicRawResourceType destinationType,
+    uint32_t sizeBytes,
+    bool copyAsync
+) {
+    return manager->CopyResource(context, commandQueue, source, sourceType, destination, destinationType, sizeBytes, copyAsync);
+}
+
+void* blackmagic_raw_metal_create_command_queue() {
+    @autoreleasepool {
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (device == nil) {
+            return nullptr;
+        }
+
+        id<MTLCommandQueue> queue = [device newCommandQueue];
+        if (queue == nil) {
+            return nullptr;
+        }
+
+        // newCommandQueue returns a +1 retained object. Caller must release.
+        return (void*)queue;
+    }
+}
+
+void blackmagic_raw_metal_release_command_queue(void* commandQueue) {
+    if (commandQueue == nullptr) {
+        return;
+    }
+
+    @autoreleasepool {
+        id obj = (id)commandQueue;
+        [obj release];
+    }
 }
 
 HRESULT blackmagic_raw_configuration_set_cpu_threads(IBlackmagicRawConfiguration* configuration, uint32_t threadCount) {
@@ -251,6 +354,14 @@ HRESULT blackmagic_raw_processed_image_get_resource_size_bytes(IBlackmagicRawPro
 
 HRESULT blackmagic_raw_processed_image_get_resource(IBlackmagicRawProcessedImage* img, void** bytes) {
     return img->GetResource(bytes);
+}
+
+HRESULT blackmagic_raw_processed_image_get_resource_type(IBlackmagicRawProcessedImage* img, BlackmagicRawResourceType* out) {
+    return img->GetResourceType(out);
+}
+
+HRESULT blackmagic_raw_processed_image_get_resource_context_and_command_queue(IBlackmagicRawProcessedImage* img, void** context, void** commandQueue) {
+    return img->GetResourceContextAndCommandQueue(context, commandQueue);
 }
 
 extern void callback_read_complete(void* impl, IBlackmagicRawJob* job, HRESULT result, IBlackmagicRawFrame* frame);

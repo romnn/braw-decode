@@ -47,6 +47,8 @@ fn main() {
 fn try_main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rustc-link-lib=c++");
     println!("cargo:rustc-link-lib=framework=CoreFoundation");
+    println!("cargo:rustc-link-lib=framework=Metal");
+    println!("cargo:rustc-link-lib=objc");
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let sdk_include = manifest_dir.join("../../sdk/blackmagic_raw_5_1/macos/Include");
@@ -67,6 +69,8 @@ fn try_main() -> Result<(), Box<dyn std::error::Error>> {
     let mut cc_build = cc::Build::new();
     cc_build
         .cpp(true)
+        .flag("-x")
+        .flag("objective-c++")
         .include(&sdk_include)
         .file("src/lib.cpp")
         .file(sdk_include.join("BlackmagicRawAPIDispatch.cpp"));

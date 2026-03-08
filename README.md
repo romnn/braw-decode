@@ -1,6 +1,10 @@
-# blackmagic-raw-decode (macOS)
+# blackmagic-raw-decode
 
 This repository contains a Rust workspace that decodes Blackmagic RAW (`.braw`) using the **Blackmagic RAW SDK 5.1**.
+
+## Status
+
+This project is currently focused on macOS (because the SDK setup workflow in this repo targets the macOS SDK installer), but it is intended to become cross-platform over time.
 
 ## macOS prerequisites
 
@@ -61,16 +65,22 @@ cargo run -p braw-decode -- /path/to/file.braw | ffmpeg $(cargo run -p braw-deco
 
 cargo install --path crates/braw-decode
 
+FILE="/path/to/file.braw"
+
 braw-decode -c bgra -s 1 "$FILE" \
 | ffmpeg -y \
   $(braw-decode --ff-format -c bgra -s 1 "$FILE") \
   -i <(braw-decode --audio-wav "$FILE") \
-  $(braw-decode --ff-quicktime) \
+  $(braw-decode --ff-quicktime "$FILE") \
   -c:a aac -b:a 160k \
-  -frames:v 10 out.mov
+  out.mov
+
+# Enable Metal pipeline (macOS only):
+# cargo install --path crates/braw-decode -F braw-decode/metal
+# braw-decode --pipeline metal -c bgra -s 1 "$FILE" | ...
 ```
 
 ## Notes
 
 - The SDK is not redistributed here. You must download it yourself.
-- This repo currently targets macOS for the SDK integration.
+- This repo currently includes macOS-specific SDK unpacking.

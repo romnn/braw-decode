@@ -6,6 +6,9 @@ edition.workspace = true
 [lints]
 workspace = true
 
+[features]
+metal = []
+
 [dependencies]
 blackmagic-raw-sys = { path = "../blackmagic-raw-sys" }
 clap = { version = "4", features = ["derive"] }

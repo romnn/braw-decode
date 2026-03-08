@@ -21,6 +21,205 @@ pub struct Error {
     pub result: HRESULT,
 }
 
+pub struct ConfigurationEx {
+    implementation: *mut IBlackmagicRawConfigurationEx,
+}
+
+unsafe impl Send for ConfigurationEx {}
+
+impl Drop for ConfigurationEx {
+    fn drop(&mut self) {
+        unsafe {
+            blackmagic_raw_unknown_release(self.implementation.cast::<IUnknown>());
+        }
+    }
+}
+
+impl ConfigurationEx {
+    pub fn get_resource_manager(&mut self) -> Result<ResourceManager, Error> {
+        unsafe {
+            let mut out: *mut IBlackmagicRawResourceManager = std::ptr::null_mut();
+            void_result(blackmagic_raw_configuration_ex_get_resource_manager(
+                self.implementation,
+                &raw mut out,
+            ))?;
+            Ok(ResourceManager {
+                implementation: out,
+            })
+        }
+    }
+}
+
+pub struct ResourceManager {
+    implementation: *mut IBlackmagicRawResourceManager,
+}
+
+unsafe impl Send for ResourceManager {}
+
+impl Drop for ResourceManager {
+    fn drop(&mut self) {
+        unsafe {
+            blackmagic_raw_unknown_release(self.implementation.cast::<IUnknown>());
+        }
+    }
+}
+
+impl ResourceManager {
+    pub fn get_resource_host_pointer(
+        &mut self,
+        context: *mut c_void,
+        command_queue: *mut c_void,
+        resource: *mut c_void,
+        resource_type: BlackmagicRawResourceType,
+    ) -> Result<*mut c_void, Error> {
+        unsafe {
+            let mut out: *mut c_void = std::ptr::null_mut();
+            void_result(blackmagic_raw_resource_manager_get_resource_host_pointer(
+                self.implementation,
+                context,
+                command_queue,
+                resource,
+                resource_type,
+                &raw mut out,
+            ))?;
+            Ok(out)
+        }
+    }
+
+    pub fn create_resource(
+        &mut self,
+        context: *mut c_void,
+        command_queue: *mut c_void,
+        size_bytes: u32,
+        resource_type: BlackmagicRawResourceType,
+        usage: BlackmagicRawResourceUsage,
+    ) -> Result<*mut c_void, Error> {
+        unsafe {
+            let mut out: *mut c_void = std::ptr::null_mut();
+            void_result(blackmagic_raw_resource_manager_create_resource(
+                self.implementation,
+                context,
+                command_queue,
+                size_bytes,
+                resource_type,
+                usage,
+                &raw mut out,
+            ))?;
+            Ok(out)
+        }
+    }
+
+    pub fn release_resource(
+        &mut self,
+        context: *mut c_void,
+        command_queue: *mut c_void,
+        resource: *mut c_void,
+        resource_type: BlackmagicRawResourceType,
+    ) -> Result<(), Error> {
+        unsafe {
+            void_result(blackmagic_raw_resource_manager_release_resource(
+                self.implementation,
+                context,
+                command_queue,
+                resource,
+                resource_type,
+            ))
+        }
+    }
+
+    pub fn copy_resource(
+        &mut self,
+        context: *mut c_void,
+        command_queue: *mut c_void,
+        source: *mut c_void,
+        source_type: BlackmagicRawResourceType,
+        destination: *mut c_void,
+        destination_type: BlackmagicRawResourceType,
+        size_bytes: u32,
+        copy_async: bool,
+    ) -> Result<(), Error> {
+        unsafe {
+            void_result(blackmagic_raw_resource_manager_copy_resource(
+                self.implementation,
+                context,
+                command_queue,
+                source,
+                source_type,
+                destination,
+                destination_type,
+                size_bytes,
+                copy_async,
+            ))
+        }
+    }
+}
+
+pub struct MetalCommandQueue {
+    ptr: *mut c_void,
+}
+
+unsafe impl Send for MetalCommandQueue {}
+unsafe impl Sync for MetalCommandQueue {}
+
+impl MetalCommandQueue {
+    pub fn create() -> Option<Self> {
+        let ptr = unsafe { blackmagic_raw_metal_create_command_queue() };
+        if ptr.is_null() {
+            None
+        } else {
+            Some(Self {
+                ptr: ptr.cast::<c_void>(),
+            })
+        }
+    }
+
+    #[must_use]
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.ptr
+    }
+}
+
+impl Drop for MetalCommandQueue {
+    fn drop(&mut self) {
+        unsafe {
+            blackmagic_raw_metal_release_command_queue(self.ptr.cast::<c_void>());
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pipeline(pub u32);
+
+impl Pipeline {
+    /// Blackmagic RAW SDK pipeline identifier.
+    ///
+    /// These values are **SDK-defined FourCC codes** (4 ASCII bytes packed into a `u32`),
+    /// not machine-specific IDs and not something discovered at runtime.
+    ///
+    /// Where they come from:
+    /// - In the Blackmagic RAW SDK header `BlackmagicRawAPI.h` you'll find:
+    ///   - `typedef uint32_t BlackmagicRawPipeline;`
+    ///   - `enum _BlackmagicRawPipeline { blackmagicRawPipelineCPU = /* 'cpub' */ 0x63707562, ... }`
+    ///
+    /// What the bytes mean:
+    /// - `'cpub'` is literally the ASCII string "cpub" (CPU pipeline)
+    /// - `'metl'` is literally the ASCII string "metl" (Metal pipeline)
+    /// - This "FourCC" pattern is used throughout the SDK (e.g. resource formats like `'bgra'`).
+    ///
+    /// Why `from_be_bytes`:
+    /// - The SDK publishes the constants in the header as `0x63707562` (etc), which corresponds to
+    ///   the big-endian packing of the ASCII bytes.
+    /// - Using `u32::from_be_bytes(*b"cpub")` makes the intent obvious and yields the same numeric
+    ///   value on all platforms.
+    ///
+    /// How to verify / look up more:
+    /// - Check the SDK header at:
+    ///   `sdk/blackmagic_raw_5_1/macos/Include/BlackmagicRawAPI.h` (in this repo after unpack).
+    /// - Search for `Enum BlackmagicRawPipeline`.
+    pub const CPU: Pipeline = Pipeline(u32::from_be_bytes(*b"cpub"));
+    pub const METAL: Pipeline = Pipeline(u32::from_be_bytes(*b"metl"));
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolutionScale(pub u32);
 
@@ -35,9 +234,37 @@ impl ResolutionScale {
         ResolutionScale(_BlackmagicRawResolutionScale_blackmagicRawResolutionScaleEighth);
 }
 
+/// HRESULT success code defined by COM (`S_OK`).
+const S_OK: HRESULT = 0;
+
+/// HRESULT "success with false/none" code defined by COM (`S_FALSE`).
+///
+/// Blackmagic's `QueryInterface` wrappers use `S_FALSE` to represent an optional
+/// interface that is not available (mapped to `Ok(None)` in Rust).
+const S_FALSE: HRESULT = 1;
+
+/// SDK interface identifier for `IBlackmagicRawClipAudio`.
+///
+/// Source of truth: Blackmagic RAW SDK header `BlackmagicRawAPI.h`
+/// (interface ID declaration `IID_IBlackmagicRawClipAudio`).
+///
+/// Canonical GUID string from the SDK:
+/// `76D4ACED-E0D6-45BB-B547-56B7435B2A1D`
+///
+/// Why this is hard-coded:
+/// - COM interface IDs are part of the SDK ABI and are stable constants.
+/// - They are not machine-specific and are expected to be embedded in client code.
+const IID_IBLACKMAGIC_RAW_CLIP_AUDIO: REFIID = REFIID::new([
+    0x76, 0xD4, 0xAC, 0xED, 0xE0, 0xD6, 0x45, 0xBB, 0xB5, 0x47, 0x56, 0xB7, 0x43, 0x5B, 0x2A, 0x1D,
+]);
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "blackmagic raw error: {}", self.result)
+        write!(
+            f,
+            "blackmagic raw error: {} (0x{:08X})",
+            self.result, self.result as u32
+        )
     }
 }
 
@@ -45,21 +272,21 @@ impl std::error::Error for Error {}
 
 fn void_result(result: HRESULT) -> Result<(), Error> {
     match result {
-        0 => Ok(()),
+        S_OK => Ok(()),
         result => Err(Error { result }),
     }
 }
 
 fn void_option_result(result: HRESULT) -> Result<Option<()>, Error> {
     match result {
-        0 => Ok(Some(())),
-        1 => Ok(None),
+        S_OK => Ok(Some(())),
+        S_FALSE => Ok(None),
         result => Err(Error { result }),
     }
 }
 
 impl REFIID {
-    fn new(b: [u8; 16]) -> REFIID {
+    const fn new(b: [u8; 16]) -> REFIID {
         REFIID {
             byte0: b[0],
             byte1: b[1],
@@ -174,17 +401,30 @@ impl Codec {
     ///
     /// # Errors
     /// Returns an error if the SDK call fails.
-    pub fn get_configuration(&mut self) -> Result<Configuration, Error> {
-        let mut iface: *mut IBlackmagicRawConfiguration = std::ptr::null_mut();
+    pub fn get_configuration(&mut self) -> Result<Configuration, Box<dyn std::error::Error>> {
         unsafe {
+            let mut out: *mut IBlackmagicRawConfiguration = std::ptr::null_mut();
             void_result(blackmagic_raw_codec_get_configuration(
                 self.implementation,
-                &raw mut iface,
+                &raw mut out,
             ))?;
+            Ok(Configuration {
+                implementation: out,
+            })
         }
-        Ok(Configuration {
-            implementation: iface,
-        })
+    }
+
+    pub fn get_configuration_ex(&mut self) -> Result<ConfigurationEx, Box<dyn std::error::Error>> {
+        unsafe {
+            let mut out: *mut IBlackmagicRawConfigurationEx = std::ptr::null_mut();
+            void_result(blackmagic_raw_codec_get_configuration_ex(
+                self.implementation,
+                &raw mut out,
+            ))?;
+            Ok(ConfigurationEx {
+                implementation: out,
+            })
+        }
     }
 
     /// Runs a closure with a temporarily installed callback.
@@ -239,6 +479,30 @@ impl Codec {
         }
     }
 
+    /// Asynchronously prepares pipeline resources for the currently configured pipeline.
+    ///
+    /// This can reduce first-frame stalls for GPU pipelines by triggering one-time
+    /// setup (e.g. shader/kernel compilation) ahead of decoding.
+    ///
+    /// # Errors
+    /// Returns an error if the SDK call fails.
+    pub fn prepare_pipeline(
+        &mut self,
+        pipeline: Pipeline,
+        pipeline_context: *mut c_void,
+        pipeline_command_queue: *mut c_void,
+    ) -> Result<(), Error> {
+        unsafe {
+            void_result(blackmagic_raw_prepare_pipeline(
+                self.implementation,
+                pipeline.0,
+                pipeline_context,
+                pipeline_command_queue,
+                std::ptr::null_mut(),
+            ))
+        }
+    }
+
     /// Blocks until all submitted jobs are processed.
     ///
     /// # Errors
@@ -263,6 +527,42 @@ impl Drop for Configuration {
 }
 
 impl Configuration {
+    pub fn is_pipeline_supported(&mut self, pipeline: Pipeline) -> Result<bool, Error> {
+        let mut supported = false;
+        unsafe {
+            void_result(blackmagic_raw_configuration_is_pipeline_supported(
+                self.implementation,
+                pipeline.0,
+                &raw mut supported,
+            ))?;
+        }
+        Ok(supported)
+    }
+
+    pub fn set_pipeline_with_context_and_command_queue(
+        &mut self,
+        pipeline: Pipeline,
+        pipeline_context: *mut c_void,
+        pipeline_command_queue: *mut c_void,
+    ) -> Result<(), Error> {
+        unsafe {
+            void_result(blackmagic_raw_configuration_set_pipeline(
+                self.implementation,
+                pipeline.0,
+                pipeline_context,
+                pipeline_command_queue,
+            ))
+        }
+    }
+
+    pub fn set_pipeline(&mut self, pipeline: Pipeline) -> Result<(), Error> {
+        self.set_pipeline_with_context_and_command_queue(
+            pipeline,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    }
+
     /// Sets the number of CPU threads to use.
     ///
     /// # Errors
@@ -395,10 +695,7 @@ impl Clip {
     pub fn get_audio(&mut self) -> Result<Option<ClipAudio>, Error> {
         unsafe {
             Ok(self
-                .query_interface::<IBlackmagicRawClipAudio>(REFIID::new([
-                    0x76, 0xD4, 0xAC, 0xED, 0xE0, 0xD6, 0x45, 0xBB, 0xB5, 0x47, 0x56, 0xB7, 0x43,
-                    0x5B, 0x2A, 0x1D,
-                ]))?
+                .query_interface::<IBlackmagicRawClipAudio>(IID_IBLACKMAGIC_RAW_CLIP_AUDIO)?
                 .map(|audio| ClipAudio {
                     implementation: audio,
                 }))
@@ -821,19 +1118,52 @@ impl ProcessedImage {
     ///
     /// # Errors
     /// Returns an error if the SDK call fails.
-    pub fn get_resource(&mut self) -> Result<&[u8], Error> {
-        let len = self.get_resource_size_bytes()?;
-        let Ok(len) = usize::try_from(len) else {
-            return Ok(&[]);
-        };
+    pub fn get_resource_ptr(&mut self) -> Result<*mut c_void, Error> {
         unsafe {
             let mut buf: *mut c_void = std::ptr::null_mut();
             void_result(blackmagic_raw_processed_image_get_resource(
                 self.implementation,
                 &raw mut buf,
             ))?;
-            Ok(std::slice::from_raw_parts(buf.cast::<u8>(), len))
+            Ok(buf)
         }
+    }
+
+    pub fn get_resource(&mut self) -> Result<&[u8], Error> {
+        let len = self.get_resource_size_bytes()?;
+        let Ok(len) = usize::try_from(len) else {
+            return Ok(&[]);
+        };
+        let buf = self.get_resource_ptr()?;
+        unsafe { Ok(std::slice::from_raw_parts(buf.cast::<u8>(), len)) }
+    }
+
+    pub fn get_resource_type(&mut self) -> Result<BlackmagicRawResourceType, Error> {
+        let mut out: BlackmagicRawResourceType = 0;
+        unsafe {
+            void_result(blackmagic_raw_processed_image_get_resource_type(
+                self.implementation,
+                &raw mut out,
+            ))?;
+        }
+        Ok(out)
+    }
+
+    pub fn get_resource_context_and_command_queue(
+        &mut self,
+    ) -> Result<(*mut c_void, *mut c_void), Error> {
+        let mut context: *mut c_void = std::ptr::null_mut();
+        let mut command_queue: *mut c_void = std::ptr::null_mut();
+        unsafe {
+            void_result(
+                blackmagic_raw_processed_image_get_resource_context_and_command_queue(
+                    self.implementation,
+                    &raw mut context,
+                    &raw mut command_queue,
+                ),
+            )?;
+        }
+        Ok((context, command_queue))
     }
 }
 

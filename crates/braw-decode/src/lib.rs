@@ -175,10 +175,18 @@ pub struct ClipInfo {
     pub clip_height: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodePipeline {
+    Cpu,
+    Metal,
+}
+
 pub struct Decoder {
     codec: Codec,
     clip: Clip,
     clip_info: ClipInfo,
+    _metal_command_queue: Option<blackmagic_raw_sys::MetalCommandQueue>,
+    pipeline: DecodePipeline,
 }
 
 impl Decoder {
@@ -186,13 +194,72 @@ impl Decoder {
     ///
     /// # Errors
     /// Returns an error if the SDK factory/codec/clip cannot be created or the clip cannot be opened.
-    pub fn open(sdk_path: &str, clip_path: &str, cpu_threads: u32) -> Result<Self> {
+    pub fn open(
+        sdk_path: &str,
+        clip_path: &str,
+        cpu_threads: u32,
+        pipeline: DecodePipeline,
+    ) -> Result<Self> {
         let factory = Factory::new_from_path(sdk_path).map_err(|e| box_err(&*e))?;
         let mut codec = factory.create_codec()?;
 
-        if cpu_threads != 0 {
-            let mut config = codec.get_configuration()?;
-            config.set_cpu_threads(cpu_threads)?;
+        let mut metal_command_queue = None;
+
+        // NOTE: The SDK reads configuration properties on first OpenClip().
+        // Any configuration that must take effect for the clip must be set before opening it.
+        {
+            let mut config = codec
+                .get_configuration()
+                .map_err(|e| anyhow!(e.to_string()))?;
+
+            if cpu_threads != 0 {
+                config
+                    .set_cpu_threads(cpu_threads)
+                    .map_err(|e| anyhow!(e.to_string()))?;
+            }
+
+            let pipeline = match pipeline {
+                DecodePipeline::Cpu => (blackmagic_raw_sys::Pipeline::CPU, std::ptr::null_mut()),
+                DecodePipeline::Metal => {
+                    if !cfg!(feature = "metal") {
+                        return Err(anyhow!(
+                            "metal pipeline support is disabled; rebuild with -F braw-decode/metal"
+                        ));
+                    }
+                    if !cfg!(target_os = "macos") {
+                        return Err(anyhow!("metal pipeline is only available on macOS"));
+                    }
+
+                    let queue = blackmagic_raw_sys::MetalCommandQueue::create()
+                        .ok_or_else(|| anyhow!("unable to create Metal command queue"))?;
+                    let ptr = queue.as_ptr();
+                    metal_command_queue = Some(queue);
+                    (blackmagic_raw_sys::Pipeline::METAL, ptr)
+                }
+            };
+
+            let supported = config
+                .is_pipeline_supported(pipeline.0)
+                .map_err(|e| anyhow!(e.to_string()))?;
+            if !supported {
+                return Err(anyhow!("pipeline not supported by installed SDK/hardware"));
+            }
+
+            config
+                .set_pipeline_with_context_and_command_queue(
+                    pipeline.0,
+                    std::ptr::null_mut(),
+                    pipeline.1,
+                )
+                .map_err(|e| anyhow!(e.to_string()))?;
+
+            // SDK guide section 4.3: pipelines can be prepared asynchronously to avoid
+            // first-use stalls (e.g. GPU kernel compilation). Keep this best-effort so
+            // decode behavior remains unchanged if preparation is unavailable.
+            drop(config);
+            if pipeline.0 == blackmagic_raw_sys::Pipeline::METAL {
+                let _ = codec.prepare_pipeline(pipeline.0, std::ptr::null_mut(), pipeline.1);
+            }
         }
 
         let mut clip = codec.open_clip(clip_path).map_err(|e| box_err(&*e))?;
@@ -211,6 +278,8 @@ impl Decoder {
                 clip_width,
                 clip_height,
             },
+            _metal_command_queue: metal_command_queue,
+            pipeline,
         })
     }
 
@@ -291,9 +360,15 @@ impl Decoder {
                 return Err(anyhow!("failed to read audio samples from clip"));
             }
 
-            writer
-                .write_all(&buf[..bytes_read as usize])
-                .map_err(|e| anyhow!("failed writing audio WAV data: {e}"))?;
+            match writer.write_all(&buf[..bytes_read as usize]) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+                    return Ok(());
+                }
+                Err(e) => {
+                    return Err(anyhow!("failed writing audio WAV data: {e}"));
+                }
+            }
 
             sample_frame_index = sample_frame_index
                 .checked_add(i64::from(samples_read))
@@ -326,6 +401,8 @@ impl Decoder {
             processed_width: Mutex::new(None),
             error: Mutex::new(None),
             output: None,
+            resource_manager: None,
+            scratch: Mutex::new(Vec::new()),
         });
 
         let callback = FrameProcessor {
@@ -404,6 +481,19 @@ impl Decoder {
         max_in_flight: usize,
         verbose: bool,
     ) -> Result<()> {
+        let resource_manager = if self.pipeline == DecodePipeline::Metal {
+            let mut config_ex = self
+                .codec
+                .get_configuration_ex()
+                .map_err(|e| anyhow!(e.to_string()))?;
+            let manager = config_ex
+                .get_resource_manager()
+                .map_err(|e| anyhow!(e.to_string()))?;
+            Some(Mutex::new(manager))
+        } else {
+            None
+        };
+
         let state = Arc::new(DecodeState {
             verbose,
             in_flight: AtomicUsize::new(0),
@@ -415,6 +505,8 @@ impl Decoder {
             processed_width: Mutex::new(None),
             error: Mutex::new(None),
             output: Some(Mutex::new(writer)),
+            resource_manager,
+            scratch: Mutex::new(Vec::new()),
         });
 
         let callback = FrameProcessor {
@@ -509,6 +601,8 @@ struct DecodeState {
     processed_width: Mutex<Option<(u32, u32)>>,
     error: Mutex<Option<anyhow::Error>>,
     output: Option<Mutex<Box<dyn Write + Send>>>,
+    resource_manager: Option<Mutex<blackmagic_raw_sys::ResourceManager>>,
+    scratch: Mutex<Vec<u8>>,
 }
 
 struct JobUserData {
@@ -532,6 +626,98 @@ impl FrameProcessor {
         state.in_flight.fetch_sub(1, Ordering::AcqRel);
     }
 
+    fn write_output_bytes(state: &DecodeState, bytes: &[u8]) -> Result<()> {
+        if let Some(out) = state.output.as_ref() {
+            let mut out = out.lock().map_err(|_| anyhow!("output mutex poisoned"))?;
+            match out.write_all(bytes) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
+                    state.done.store(true, Ordering::Release);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
+    fn write_packed_image_from_ptr(
+        state: &DecodeState,
+        src: *const u8,
+        resource_size: usize,
+        width: u32,
+        height: u32,
+        pixel_size: usize,
+    ) -> Result<()> {
+        let packed_row_bytes = (width as usize)
+            .checked_mul(pixel_size)
+            .ok_or_else(|| anyhow!("image row size overflow"))?;
+        let expected = packed_row_bytes
+            .checked_mul(height as usize)
+            .ok_or_else(|| anyhow!("image size overflow"))?;
+
+        if resource_size < expected {
+            return Err(anyhow!(
+                "processed image buffer too small: got {resource_size} bytes, need at least {expected}"
+            ));
+        }
+
+        if resource_size == expected {
+            let bytes = unsafe { std::slice::from_raw_parts(src, expected) };
+            return Self::write_output_bytes(state, bytes);
+        }
+
+        let height_usize = height as usize;
+        if height_usize == 0 {
+            return Ok(());
+        }
+
+        // Some SDK backends (notably GPU pipelines) may allocate a buffer that has:
+        // - per-row padding (row stride > packed row bytes), and
+        // - *tail padding* at the end of the buffer for alignment.
+        //
+        // In that case `resource_size` is not necessarily divisible by `height`, but the
+        // first `row_stride * height` bytes still contain the image.
+        let required_min_row_stride = packed_row_bytes;
+        let mut row_stride: Option<usize> = None;
+
+        // Try common alignment sizes for row bytes.
+        for alignment in [16usize, 32, 64, 128, 256, 512, 1024, 2048, 4096] {
+            let candidate = required_min_row_stride.div_ceil(alignment) * alignment;
+            if candidate
+                .checked_mul(height_usize)
+                .is_some_and(|need| need <= resource_size)
+            {
+                row_stride = Some(candidate);
+                break;
+            }
+        }
+
+        // Fallback: assume tail padding only, estimate row stride by ceiling division.
+        // This may be wrong for some layouts, but it is better than hard-failing.
+        let row_stride = row_stride.unwrap_or_else(|| resource_size.div_ceil(height_usize));
+        if row_stride < packed_row_bytes {
+            return Err(anyhow!(
+                "processed image row-stride too small: stride={row_stride}, packed_row_bytes={packed_row_bytes}"
+            ));
+        }
+
+        let mut scratch = state
+            .scratch
+            .lock()
+            .map_err(|_| anyhow!("scratch mutex poisoned"))?;
+        scratch.resize(expected, 0);
+
+        for row in 0..height_usize {
+            let src_row = unsafe { src.add(row * row_stride) };
+            let dst_row = unsafe { scratch.as_mut_ptr().add(row * packed_row_bytes) };
+            unsafe {
+                std::ptr::copy_nonoverlapping(src_row, dst_row, packed_row_bytes);
+            }
+        }
+
+        Self::write_output_bytes(state, &scratch[..expected])
+    }
+
     fn write_image(state: &DecodeState, img: &mut ProcessedImage) -> Result<()> {
         if state.info_pass.load(Ordering::Acquire) {
             let w = img.get_width()?;
@@ -547,25 +733,123 @@ impl FrameProcessor {
         let h = img.get_height()?;
         let fmt = img.get_resource_format()?;
         let pixel_size = pixel_size_bytes(fmt);
-        let expected = (w as usize)
-            .checked_mul(h as usize)
-            .and_then(|v| v.checked_mul(pixel_size))
-            .ok_or_else(|| anyhow!("image size overflow"))?;
+        let resource_size_u32 = img
+            .get_resource_size_bytes()
+            .map_err(|e| anyhow!(e.to_string()))?;
+        let resource_size: usize = resource_size_u32
+            .try_into()
+            .map_err(|_| anyhow!("processed image size does not fit usize"))?;
 
-        let resource = img.get_resource()?;
-        if resource.len() < expected {
-            return Err(anyhow!("processed image buffer too small"));
-        }
+        let (context, command_queue) = img
+            .get_resource_context_and_command_queue()
+            .map_err(|e| anyhow!(e.to_string()))?;
 
-        if let Some(out) = state.output.as_ref() {
-            let mut out = out.lock().map_err(|_| anyhow!("output mutex poisoned"))?;
-            match out.write_all(&resource[..expected]) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {
-                    state.done.store(true, Ordering::Release);
+        if !command_queue.is_null() {
+            let Some(manager) = state.resource_manager.as_ref() else {
+                return Err(anyhow!(
+                    "processed image is GPU-backed but no resource manager is available"
+                ));
+            };
+
+            let resource_type = img
+                .get_resource_type()
+                .map_err(|e| anyhow!(e.to_string()))?;
+            let resource = img.get_resource_ptr().map_err(|e| anyhow!(e.to_string()))?;
+            let mut manager = manager
+                .lock()
+                .map_err(|_| anyhow!("resource_manager mutex poisoned"))?;
+            let host_ptr = manager
+                .get_resource_host_pointer(context, command_queue, resource, resource_type)
+                .map_err(|e| anyhow!(e.to_string()))?;
+
+            if !host_ptr.is_null() {
+                Self::write_packed_image_from_ptr(
+                    state,
+                    host_ptr.cast::<u8>(),
+                    resource_size,
+                    w,
+                    h,
+                    pixel_size,
+                )?;
+            } else {
+                let staging_resource_type =
+                    blackmagic_raw_sys::_BlackmagicRawResourceType_blackmagicRawResourceTypeBufferMetal;
+                let staging_usage =
+                    blackmagic_raw_sys::_BlackmagicRawResourceUsage_blackmagicRawResourceUsageReadCPUWriteGPU;
+
+                let mut staging_resource: *mut c_void = std::ptr::null_mut();
+
+                let op_result: Result<()> = (|| {
+                    staging_resource = manager
+                        .create_resource(
+                            context,
+                            command_queue,
+                            resource_size_u32,
+                            staging_resource_type,
+                            staging_usage,
+                        )
+                        .map_err(|e| anyhow!(e.to_string()))?;
+
+                    manager
+                        .copy_resource(
+                            context,
+                            command_queue,
+                            resource,
+                            resource_type,
+                            staging_resource,
+                            staging_resource_type,
+                            resource_size_u32,
+                            false,
+                        )
+                        .map_err(|e| anyhow!(e.to_string()))?;
+
+                    let host_ptr = manager
+                        .get_resource_host_pointer(
+                            context,
+                            command_queue,
+                            staging_resource,
+                            staging_resource_type,
+                        )
+                        .map_err(|e| anyhow!(e.to_string()))?;
+                    if host_ptr.is_null() {
+                        return Err(anyhow!(
+                            "failed to map Metal resource to host pointer (readback)"
+                        ));
+                    }
+
+                    Self::write_packed_image_from_ptr(
+                        state,
+                        host_ptr.cast::<u8>(),
+                        resource_size,
+                        w,
+                        h,
+                        pixel_size,
+                    )?;
+                    Ok(())
+                })();
+
+                // Always attempt to release the staging resource, even if mapping/copy fails.
+                if !staging_resource.is_null() {
+                    let _ = manager.release_resource(
+                        context,
+                        command_queue,
+                        staging_resource,
+                        staging_resource_type,
+                    );
                 }
-                Err(e) => return Err(e.into()),
+
+                op_result?;
             }
+        } else {
+            let resource = img.get_resource().map_err(|e| anyhow!(e.to_string()))?;
+            Self::write_packed_image_from_ptr(
+                state,
+                resource.as_ptr(),
+                resource.len(),
+                w,
+                h,
+                pixel_size,
+            )?;
         }
 
         Ok(())

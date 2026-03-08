@@ -13,10 +13,25 @@ HRESULT blackmagic_raw_factory_create_codec(IBlackmagicRawFactory* factory, IBla
 
 HRESULT blackmagic_raw_open_clip(IBlackmagicRaw* codec, const char* fileName, IBlackmagicRawClip** out);
 HRESULT blackmagic_raw_set_callback(IBlackmagicRaw* codec, IBlackmagicRawCallback* callback);
+HRESULT blackmagic_raw_prepare_pipeline(IBlackmagicRaw* codec, BlackmagicRawPipeline pipeline, void* pipelineContext, void* pipelineCommandQueue, void* userData);
 HRESULT blackmagic_raw_flush_jobs(IBlackmagicRaw* codec);
 
 HRESULT blackmagic_raw_codec_get_configuration(IBlackmagicRaw* codec, IBlackmagicRawConfiguration** out);
+HRESULT blackmagic_raw_codec_get_configuration_ex(IBlackmagicRaw* codec, IBlackmagicRawConfigurationEx** out);
+HRESULT blackmagic_raw_configuration_set_pipeline(IBlackmagicRawConfiguration* configuration, BlackmagicRawPipeline pipeline, void* pipelineContext, void* pipelineCommandQueue);
+HRESULT blackmagic_raw_configuration_is_pipeline_supported(IBlackmagicRawConfiguration* configuration, BlackmagicRawPipeline pipeline, bool* pipelineSupported);
 HRESULT blackmagic_raw_configuration_set_cpu_threads(IBlackmagicRawConfiguration* configuration, uint32_t threadCount);
+
+HRESULT blackmagic_raw_configuration_ex_get_resource_manager(IBlackmagicRawConfigurationEx* configuration, IBlackmagicRawResourceManager** out);
+
+HRESULT blackmagic_raw_resource_manager_get_resource_host_pointer(IBlackmagicRawResourceManager* manager, void* context, void* commandQueue, void* resource, BlackmagicRawResourceType resourceType, void** hostPointer);
+
+HRESULT blackmagic_raw_resource_manager_create_resource(IBlackmagicRawResourceManager* manager, void* context, void* commandQueue, uint32_t sizeBytes, BlackmagicRawResourceType type, BlackmagicRawResourceUsage usage, void** resource);
+HRESULT blackmagic_raw_resource_manager_release_resource(IBlackmagicRawResourceManager* manager, void* context, void* commandQueue, void* resource, BlackmagicRawResourceType type);
+HRESULT blackmagic_raw_resource_manager_copy_resource(IBlackmagicRawResourceManager* manager, void* context, void* commandQueue, void* source, BlackmagicRawResourceType sourceType, void* destination, BlackmagicRawResourceType destinationType, uint32_t sizeBytes, bool copyAsync);
+
+void* blackmagic_raw_metal_create_command_queue();
+void blackmagic_raw_metal_release_command_queue(void* commandQueue);
 
 HRESULT blackmagic_raw_clip_get_width(IBlackmagicRawClip* clip, uint32_t *out);
 HRESULT blackmagic_raw_clip_get_height(IBlackmagicRawClip* clip, uint32_t *out);
@@ -51,6 +66,8 @@ HRESULT blackmagic_raw_processed_image_get_height(IBlackmagicRawProcessedImage* 
 HRESULT blackmagic_raw_processed_image_get_resource_format(IBlackmagicRawProcessedImage* img, BlackmagicRawResourceFormat* out);
 HRESULT blackmagic_raw_processed_image_get_resource_size_bytes(IBlackmagicRawProcessedImage* img, uint32_t* out);
 HRESULT blackmagic_raw_processed_image_get_resource(IBlackmagicRawProcessedImage* img, void** bytes);
+HRESULT blackmagic_raw_processed_image_get_resource_type(IBlackmagicRawProcessedImage* img, BlackmagicRawResourceType* out);
+HRESULT blackmagic_raw_processed_image_get_resource_context_and_command_queue(IBlackmagicRawProcessedImage* img, void** context, void** commandQueue);
 
 IBlackmagicRawCallback* create_blackmagic_raw_callback(void* implementation);
 
